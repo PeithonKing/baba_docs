@@ -26,10 +26,10 @@ by copying a neighbouring paragraph's XML. Save as `out/document.docx`, then `sh
 
 ## 3. PDF or photo → it has to be remade
 Tell him plainly, in one short message: this file was not made here, so to change it you will have
-to remake it; the copy may not look exactly the same. Then interview him carefully (he is often
-vague; be skeptical and confirm): what exactly does he want changed? Same look as the original, or
-only the same content on the school letterhead? Keep the wording exactly? Signature? For printing or
-for sending? PDF or Word? Is it a scan he wants retyped? Ask until you are confident; then remake it.
+to remake it; the copy may not look exactly the same. If he has not said what to change, ask one short
+card (at most 2–3 questions: what to change; same look or on the school letterhead). Then remake it
+with his changes and show the draft early; ask the rest (wording kept exactly? signature? PDF or Word?
+anything you were unsure of) on the check card after the draft, as in the main rules.
 
 Layouts you can use (copies of the app's templates, with their own GUIDE.md):
 - `lib/letterhead/` — school letterhead: in main.typ use `#import "lib/letterhead/letterhead.typ": *`

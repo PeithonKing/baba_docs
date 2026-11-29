@@ -376,3 +376,27 @@ body.marking-full #top { display: none !important; }
 .pick-box .picked.empty { color: var(--muted); font-weight: 500; }
 .pick-box .picker-in { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; border: 0; cursor: pointer; }
 .q .chips + .pick-box { margin-top: .6rem; }
+
+/* pen / eraser switch while marking */
+#pen-tool button { display: flex; align-items: center; justify-content: center; padding: .35rem .6rem; }
+#pen-tool svg { width: 20px; height: 20px; }
+.desk.marking.erasing .ink { cursor: cell; }
+/* small yes / no question from the app itself (e.g. throw away pen marks) */
+.confirm { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.confirm[hidden] { display: none; }
+.confirm-box { background: var(--white); border-radius: 16px; padding: 1.2rem; max-width: 360px; width: 100%; box-shadow: 0 10px 30px rgba(0,0,0,.2); }
+.confirm-box p { margin: 0 0 1rem; font-size: 1.05rem; line-height: 1.4; }
+.confirm-btns { display: flex; gap: .6rem; }
+.confirm-btns .btn { flex: 1; }
+.btn.danger { background: #d4241b; color: #fff; border-color: #d4241b; }
+
+/* ↓ back to the newest message, when he has scrolled up in the chat */
+.chat-pane { position: relative; }
+.to-bottom { position: absolute; right: 1rem; bottom: 5.2rem; z-index: 5; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line); background: var(--white); box-shadow: 0 2px 10px rgba(0,0,0,.15); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.to-bottom[hidden] { display: none; }
+.to-bottom svg { width: 22px; height: 22px; transform: rotate(90deg); }
+/* questions where several answers can be picked: square tick boxes, unlike one-answer questions */
+.q-multi { margin: .1rem 0 .6rem; font-size: .85rem; font-weight: 600; color: var(--accent); }
+.chip.multi { display: inline-flex; align-items: center; gap: .45rem; border-radius: 10px; }
+.chip.multi::before { content: ""; flex: none; width: 1rem; height: 1rem; border: 1.5px solid #9c9a93; border-radius: 4px; background: var(--white); box-sizing: border-box; font-size: .75rem; line-height: .85rem; text-align: center; color: var(--accent); font-weight: 700; }
+.chip.multi.on::before { content: "✓"; border-color: var(--accent-text); }

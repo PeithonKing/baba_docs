@@ -37,6 +37,7 @@
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-pen" viewBox="0 0 24 24"><path d="M15.5 4.5l4 4L9 19l-5 1 1-5z"/><path d="M13.5 6.5l4 4"/></symbol>
+  <symbol id="i-eraser" viewBox="0 0 24 24"><path d="M16 4l5 5-10 10H6l-3-3z"/><path d="M10.5 9.5l5 5"/><path d="M11 19h9"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></symbol>
   <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H10l-4 3.5V16H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/></symbol>
@@ -146,6 +147,7 @@
   </div>
   <section id="chat" class="pane chat-pane">
     <div id="messages" class="messages" aria-live="polite"></div>
+    <button id="to-bottom" class="to-bottom" type="button" aria-label="Go to the latest message" hidden><svg><use href="#i-chev"/></svg></button>
     <div id="chat-att" class="attached small"></div>
     <form id="composer" class="composer">
       <div class="menu-wrap">
@@ -175,12 +177,16 @@
       </div>
       <button id="pen" class="btn small" hidden><svg><use href="#i-pen"/></svg><span>Mark with pen</span></button>
       <div id="pen-bar" class="pen-bar" hidden>
+        <div id="pen-tool" class="seg mini" hidden>
+          <button data-tool="pen" class="on" aria-label="Pen"><svg><use href="#i-pen"/></svg></button>
+          <button data-tool="eraser" aria-label="Eraser"><svg><use href="#i-eraser"/></svg></button>
+        </div>
         <button id="pen-undo" class="icon-btn" aria-label="Undo"><svg><use href="#i-undo"/></svg></button>
         <button id="pen-cancel" class="btn small">Cancel</button>
         <button id="pen-send" class="btn small primary">Send marks</button>
       </div>
     </div>
-    <p id="pen-hint" class="pen-hint" hidden>Write on the page with your pen, like correcting a paper. Move or zoom with your fingers. Hold the pen button to erase. Then tap <b>Send marks</b>.</p>
+    <p id="pen-hint" class="pen-hint" hidden>Write on the page with your pen, like correcting a paper. Move or zoom with your fingers. <span id="hint-erase">Hold the pen button to erase.</span><span id="hint-eraser" hidden>To rub out a line, tap the eraser (or hold the pen button) and touch the line.</span> Then tap <b>Send marks</b>.</p>
     <button id="waiting" class="waiting" hidden></button>
     <div class="desk" id="desk">
       <div id="updating" class="updating" hidden><span class="spin"></span><span>Updating…</span></div>
@@ -199,6 +205,10 @@
 </main>
 
 <!-- Nextcloud file picker -->
+<div id="confirm" class="confirm" hidden role="dialog" aria-modal="true">
+  <div class="confirm-box"><p id="confirm-text"></p>
+    <div class="confirm-btns"><button id="confirm-no" class="btn"></button><button id="confirm-yes" class="btn danger"></button></div></div>
+</div>
 <div id="picker" class="picker" hidden role="dialog" aria-modal="true" aria-labelledby="picker-title">
   <div class="picker-top">
     <button id="picker-close" class="icon-btn" aria-label="Close"><svg><use href="#i-x"/></svg></button>

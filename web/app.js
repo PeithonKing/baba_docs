@@ -337,7 +337,20 @@ function connect() {
   stream.onmessage = (m) => handleEvent(JSON.parse(m.data), false);
 }
 
-function scrollChat() { const m = $("#messages"); m.scrollTop = m.scrollHeight; }
+// The chat follows the newest message. If he scrolls up to read, it stays there and a ↓ button
+// brings him back; content that grows later (photos loading, a card's next step) keeps it at the bottom.
+let stickChat = true;
+function scrollChat() { const m = $("#messages"); m.scrollTop = m.scrollHeight; stickChat = true; $("#to-bottom").hidden = true; }
+{
+  const m = $("#messages");
+  const away = () => m.scrollHeight - m.scrollTop - m.clientHeight;
+  m.addEventListener("scroll", () => { stickChat = away() < 60; $("#to-bottom").hidden = away() < 200; }, { passive: true });
+  const follow = () => { if (stickChat) m.scrollTop = m.scrollHeight; };
+  new MutationObserver(follow).observe(m, { childList: true, subtree: true });
+  m.addEventListener("load", follow, true);  // images in the chat finish loading
+  new ResizeObserver(follow).observe(m);
+  $("#to-bottom").onclick = () => { m.scrollTo({ top: m.scrollHeight, behavior: REDUCED ? "auto" : "smooth" }); stickChat = true; };
+}
 
 function setStatus(text) {
   if (!text) { status?.remove(); status = null; return; }
@@ -450,6 +463,7 @@ function renderStep(wrap) {
   body.append(el("b", "q-text", q.question));
   if (q.why) body.append(el("p", "why", q.why));
   if (q.type === "date" || q.type === "time") return renderPicker(wrap, q, i, body);
+  if (q.multiple && (q.options || []).length) body.append(el("p", "q-multi", "You can choose more than one, then tap Next."));
   const opts = [...(q.options || [])];
   if (q.other && opts.length) opts.push(OTHER);
   const chips = el("div", "chips");
@@ -465,7 +479,7 @@ function renderStep(wrap) {
     return q.multiple ? a.length > 0 : a != null;
   };
   opts.forEach((o, k) => {
-    const c = el("button", "chip", o); c.type = "button";
+    const c = el("button", q.multiple ? "chip multi" : "chip", o); c.type = "button";
     if (!REDUCED) c.style.animationDelay = `${k * 60}ms`;
     const on = q.multiple ? wrap.answers[i].includes(o) : wrap.answers[i] === o;
     if (on) c.classList.add("on");
@@ -997,14 +1011,40 @@ function penHintOnce() {
   try { localStorage.setItem("penHint", "1"); } catch { }
 }
 $("#pen").onclick = () => startMarking();
-$("#pen-cancel").onclick = () => stopMarking();
-$("#pen-undo").onclick = () => {
+$("#pen-cancel").onclick = async () => {
   if (!marking) return;
-  for (let i = marking.order.length - 1; i >= 0; i--) {
-    const n = marking.order.pop(); const s = marking.strokes.get(n);
-    if (s && s.length) { s.pop(); redrawInk(n); break; }
-  }
+  const any = [...marking.strokes.values()].some((s) => s.length);
+  if (any && !await confirmBox("Throw away all your pen marks and go back?", "Throw away", "Keep marking")) return;
+  stopMarking();
 };
+$("#pen-undo").onclick = () => {  // undoes the last line drawn or the last rubbing out
+  if (!marking || !marking.history.length) return;
+  const { n, prev } = marking.history.pop();
+  marking.strokes.set(n, prev); redrawInk(n);
+};
+// The eraser button (Pen / Eraser switch) is still being tried out: it only shows when the app is
+// opened with ?eraser in the address. Without it, the pen's side button still erases.
+const ERASER_TOOL = new URLSearchParams(location.search).has("eraser");
+$("#pen-tool").hidden = !ERASER_TOOL;
+$("#hint-erase").hidden = ERASER_TOOL; $("#hint-eraser").hidden = !ERASER_TOOL;
+for (const b of $$("#pen-tool button")) b.onclick = () => setPenTool(b.dataset.tool);
+function setPenTool(tool) {
+  if (marking) marking.tool = tool;
+  for (const b of $$("#pen-tool button")) b.classList.toggle("on", b.dataset.tool === tool);
+  $("#desk").classList.toggle("erasing", tool === "eraser");
+}
+// A small yes / no box (bigger and clearer than the browser's own confirm()).
+function confirmBox(text, yes, no) {
+  const box = $("#confirm");
+  $("#confirm-text").textContent = text; $("#confirm-yes").textContent = yes; $("#confirm-no").textContent = no;
+  box.hidden = false;
+  return new Promise((done) => {
+    const close = (v) => { box.hidden = true; box.onclick = null; done(v); };
+    $("#confirm-yes").onclick = () => close(true);
+    $("#confirm-no").onclick = () => close(false);
+    box.onclick = (e) => { if (e.target === box) close(false); };
+  });
+}
 $("#pen-send").onclick = () => sendMarks();
 
 // Marking opens a full-screen view of just the document. Two fingers zoom / move it; the pen draws.
@@ -1013,7 +1053,9 @@ $("#pen-send").onclick = () => sendMarks();
 function startMarking() {
   const pages = pageInfo[view];
   if (!pages.length) return;
-  marking = { key: view, strokes: new Map(), order: [], layers: [] };
+  // history: each page's lines before each change, so Undo steps back through drawing and rubbing out
+  marking = { key: view, strokes: new Map(), history: [], layers: [], tool: "pen" };
+  setPenTool("pen");
   $("#pen").hidden = true; $("#pen-bar").hidden = false; $("#pen-hint").hidden = false; $("#view-seg").classList.add("locked");
   $("#job").classList.add("marking-full"); document.body.classList.add("marking-full");
   $("#desk").classList.add("marking");
@@ -1029,16 +1071,17 @@ function startMarking() {
       const penLike = e.pointerType === "pen" || (e.pointerType === "mouse" && new URLSearchParams(location.search).has("pen"));
       if (!penLike) return;  // fingers move / zoom the page (pointer code on the desk)
       e.preventDefault(); e.stopPropagation(); try { ink.setPointerCapture(e.pointerId); } catch { }
-      erasing = eraserOn(e);
-      if (erasing) { cur = null; return eraseAt(n, e); }
+      erasing = marking.tool === "eraser" || eraserOn(e) ? { saved: false } : false;
+      if (erasing) { cur = null; return eraseAt(n, e, erasing); }
       cur = [];
-      if (!marking.strokes.has(n)) marking.strokes.set(n, []);
-      marking.strokes.get(n).push(cur); marking.order.push(n);
+      const list = marking.strokes.get(n) || [];
+      marking.history.push({ n, prev: list.slice() });
+      marking.strokes.set(n, [...list, cur]);
       addPoint(e);
     });
     ink.addEventListener("pointermove", (e) => {
       if (e.pointerType === "touch") return;
-      if (erasing) { e.preventDefault(); return eraseAt(n, e); }
+      if (erasing) { e.preventDefault(); return eraseAt(n, e, erasing); }
       if (!cur) return;
       e.preventDefault();
       const evs = e.getCoalescedEvents?.();
@@ -1057,7 +1100,7 @@ function startMarking() {
   });
   sharpenSoon();
 }
-function eraseAt(n, e) {  // remove any of his lines passing near the pen tip
+function eraseAt(n, e, gesture) {  // remove any of his lines passing near the pen tip
   const ink = marking.layers[n], r = ink.getBoundingClientRect();
   const px = e.clientX - r.left, py = e.clientY - r.top, R = 14;  // screen pixels
   const near = (a, b) => {  // distance from the pen tip to the segment a–b, in screen pixels
@@ -1068,7 +1111,9 @@ function eraseAt(n, e) {  // remove any of his lines passing near the pen tip
   };
   const list = marking.strokes.get(n) || [];
   const keep = list.filter((s) => !(s.length === 1 ? near(s[0], s[0]) : s.some((p, i) => i && near(s[i - 1], p))));
-  if (keep.length !== list.length) { marking.strokes.set(n, keep); redrawInk(n); }
+  if (keep.length === list.length) return;
+  if (!gesture.saved) { marking.history.push({ n, prev: list }); gesture.saved = true; }  // one Undo per rub
+  marking.strokes.set(n, keep); redrawInk(n);
 }
 function fitInk(n) {  // ink canvas at the page's on-screen size (sharp after zooming)
   const ink = marking.layers[n]; if (!ink) return;
