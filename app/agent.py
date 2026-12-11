@@ -78,10 +78,12 @@ def _text(s: str, error: bool = False) -> dict:
 SKIPPED = "(skipped for now)"  # the answer sent by the app's own "Skip for now" button
 
 
-def format_answers(questions: list[dict], answers: list, message: str = "") -> str:
-    """His answers to a question card, as text for the agent."""
+def format_answers(questions: list[dict], answers: list, message: str = "", only: list | None = None) -> str:
+    """His answers to a question card (or just the questions numbered in `only`), as text for the agent."""
     lines = []
     for i, q in enumerate(questions):
+        if only is not None and i not in only:
+            continue
         a = answers[i] if i < len(answers) else None
         if isinstance(a, list):
             a = ", ".join(str(x) for x in a if str(x).strip())
@@ -163,7 +165,7 @@ class AgentSession:
             "ask_user",
             "Ask the headmaster one or more questions on a tap-able card and wait for all his answers. "
             "He sees them one at a time (all open questions are shown together at the bottom of his chat) and "
-            "they come back together. Use for EVERY question to him. Every question automatically gets a "
+            "each answer reaches you as soon as he taps it. Use for EVERY question to him. Every question automatically gets a "
             f"'Skip for now' button; a skipped question comes back as {SKIPPED}: carry on without it (make a "
             "visible choice or leave a gap like [date?]) and do not ask it again straight away.",
             {
@@ -202,15 +204,18 @@ class AgentSession:
                 self.answer, self.live_card = None, None
             if got["kind"] == "answers":
                 return _text(format_answers(qs, got["answers"], got.get("message") or ""))
-            now = next((c for c in self.job.open_cards if c["id"] == card["id"]), card)
+            job = self.job
+            now = next((c for c in job.open_cards if c["id"] == card["id"]), card)
+            now["sent"] = sorted(int(k) for k in now.get("answers", {}))  # all listed below
+            job.save(touch=False)
             so_far = [(q, a) for q, a in zip(qs, card_answers(now)) if a is not None]
             part = ("So far he answered:\n" + "\n".join(f"- {q.get('question')} → {a}" for q, a in so_far) + "\n\n"
                     if so_far else "")
             rest = ", ".join(f"{card['id']}.{i + 1}" for i in card_open(now))
+            meanwhile = " Meanwhile he sent this:\n\n" + got["text"] if got["kind"] == "message" else ""
             return _text(
                 f"{part}The rest of these questions ({rest}) are not answered yet. They stay open on his screen and he can "
-                "answer them whenever he likes (the answers will reach you then) — do not ask them again. "
-                "Meanwhile he sent this:\n\n" + got["text"])
+                "answer them whenever he likes (each answer will reach you then) — do not ask them again." + meanwhile)
 
         @tool("show_where", "Make one button on his screen glow yellow for a few seconds, to show him where "
               "to tap (e.g. when you tell him he can mark the page with his pen, or where the saved file opens). "
@@ -233,8 +238,9 @@ class AgentSession:
 
         @tool("close_questions", "Close questions that are still open on his screen because you already know "
               "the answer some other way (e.g. he typed it) or they no longer matter. ids look like 'c1a2b3c4.2' "
-              "(card id . question number), as given when you asked or by open_questions. He sees a short note "
-              "with `why`.",
+              "(card id . question number), as given when you asked or by open_questions; [\"all\"] closes every "
+              "open question (e.g. he says to dismiss them, or you are about to ask them afresh). He sees a "
+              "short note with `why`.",
               {"type": "object", "properties": {
                   "ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
                   "why": {"type": "string", "description": "A few plain words for him, e.g. 'you said Letterhead'."}},
@@ -637,7 +643,21 @@ class AgentSession:
         self.emit({"type": "qanswered", "card": card_id, "q": i, "answer": answer})
         if not card_open(card):
             self._finish_card(job, card, from_him=True)
+        elif answer != SKIPPED:  # act on it now: he must not have to finish the card first
+            self._send_answer(job, card, i)
         return True
+
+    def _send_answer(self, job: Job, card: dict, i: int):
+        """Hand one answer to the agent while the rest of its card stays open."""
+        if self.live_card == card["id"] and self.answer and not self.answer.done():
+            self.answer.set_result({"kind": "partial"})  # ask_user reports what is answered so far
+            return
+        card["sent"] = sorted({*card.get("sent", []), i})
+        job.save()
+        rest = ", ".join(f"{card['id']}.{k + 1}" for k in card_open(card))
+        self.deliver("He answered a question you asked earlier:\n"
+                     + format_answers(card["questions"], card_answers(card), only=[i])
+                     + f"\n\nStill open on his screen: {rest}. Do not ask them again.")
 
     def answer_card(self, card_id: str, answers: list, message: str = "") -> bool:
         """All answers of a card at once (the app before per-question answers)."""
@@ -654,6 +674,8 @@ class AgentSession:
     def close_questions(self, ids: list[str], why: str) -> tuple[list[str], list[str]]:
         """The agent closes questions it no longer needs answered. Returns (closed, not open)."""
         job = self.job
+        if "all" in ids:
+            ids = [f"{c['id']}.{i + 1}" for c in job.open_cards for i in card_open(c)]
         done, bad, finished = [], [], []
         for qid in ids:
             cid, _, n = str(qid).strip().partition(".")
@@ -680,8 +702,11 @@ class AgentSession:
         if self.live_card == card["id"] and self.answer and not self.answer.done():
             self.answer.set_result({"kind": "answers", "answers": answers, "message": message})
         elif from_him:
-            self.deliver("He answered questions you asked earlier (they had stayed open on his screen):\n\n"
-                         + format_answers(card["questions"], answers, message))
+            new = [i for i in range(len(answers)) if i not in card.get("sent", [])
+                   and str(i) in card.get("answers", {})]
+            if new or message:
+                self.deliver("He answered questions you asked earlier (they had stayed open on his screen):\n\n"
+                             + format_answers(card["questions"], answers, message, only=new))
 
     def open_list(self) -> str:
         """The questions still open on his screen and the answers so far on those cards (open_questions tool)."""

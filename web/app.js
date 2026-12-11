@@ -457,7 +457,8 @@ function cardEntries(card) {
 }
 function dockFromCards(cards) {
   openQs = [];
-  for (const c of cards || []) { cardsById.set(c.id, c); openQs.push(...cardEntries(c)); }
+  // newest card first, so old unanswered ones never bury what was just asked
+  for (const c of [...(cards || [])].reverse()) { cardsById.set(c.id, c); openQs.push(...cardEntries(c)); }
   renderDock();
 }
 function dockAdd(card) {  // a new card: its questions come right after the one on screen
