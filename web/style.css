@@ -400,3 +400,12 @@ body.marking-full #top { display: none !important; }
 .chip.multi { display: inline-flex; align-items: center; gap: .45rem; border-radius: 10px; }
 .chip.multi::before { content: ""; flex: none; width: 1rem; height: 1rem; border: 1.5px solid #9c9a93; border-radius: 4px; background: var(--white); box-sizing: border-box; font-size: .75rem; line-height: .85rem; text-align: center; color: var(--accent); font-weight: 700; }
 .chip.multi.on::before { content: "✓"; border-color: var(--accent-text); }
+
+/* voice typing: mic in the message bar and a Speak button under the new-document text */
+.composer .mic.listening, .mic-btn.listening { color: #d4241b; }
+.mic.listening svg { animation: pulse 1.2s ease-in-out infinite; }
+.composer .mic.listening { background: #fdecea; border-radius: 50%; }
+.mic-btn { display: flex; align-items: center; justify-content: center; gap: .5rem; width: 100%; margin: -.3rem 0 .8rem; }
+.mic-btn[hidden] { display: none; }
+.mic-btn.listening { border-color: #d4241b; background: #fdecea; }
+@media (prefers-reduced-motion: reduce) { .mic.listening svg { animation: none; } }

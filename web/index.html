@@ -37,6 +37,7 @@
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-pen" viewBox="0 0 24 24"><path d="M15.5 4.5l4 4L9 19l-5 1 1-5z"/><path d="M13.5 6.5l4 4"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/></symbol>
   <symbol id="i-eraser" viewBox="0 0 24 24"><path d="M16 4l5 5-10 10H6l-3-3z"/><path d="M10.5 9.5l5 5"/><path d="M11 19h9"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></symbol>
@@ -118,6 +119,7 @@
   <div id="content-att" class="attached"></div>
   <textarea id="content-text" rows="5" aria-label="Text and instructions"
     placeholder="Type or paste here (or tap the microphone on your keyboard and speak)."></textarea>
+  <button id="content-mic" class="btn mic mic-btn" type="button" hidden><svg><use href="#i-mic"/></svg><span>Speak</span></button>
   <button id="start" class="btn primary wide">Start</button>
 </main>
 
@@ -160,6 +162,7 @@
         </div>
       </div>
       <textarea id="chat-text" rows="1" placeholder="Message" aria-label="Message"></textarea>
+      <button type="button" class="icon-btn mic" id="chat-mic" aria-label="Speak instead of typing" hidden><svg><use href="#i-mic"/></svg></button>
       <button class="send" id="send" aria-label="Send"><svg><use href="#i-up"/></svg></button>
     </form>
   </section>

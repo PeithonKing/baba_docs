@@ -162,6 +162,7 @@ function showContent(tpl, fmt) {
   attach.content = { files: [], nc: [] }; renderAttach("content");
   $("#content-text").value = "";
   $("#start").onclick = async () => {
+    stopMic();
     const text = $("#content-text").value.trim();
     $("#start").disabled = true; $("#start").textContent = "Starting…";
     const fd = new FormData();
@@ -629,8 +630,49 @@ function cardDone(wrap, answers) {
 
 // ---------------- composer ----------------
 $("#chat-text").addEventListener("input", (e) => { e.target.style.height = "auto"; e.target.style.height = e.target.scrollHeight + "px"; });
+// ---------------- voice typing (the browser's own speech recognition, English) ----------------
+// Chrome / Samsung Internet only, and only on https (or localhost); otherwise the mic buttons stay hidden.
+// One tap = one spoken stretch: the words appear in the box as he talks and it stops by itself when he
+// pauses (or on a second tap). Nothing is sent: he reads it and taps Send himself.
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+let mic = null;  // { rec, btn } while listening
+function setupMic(btn, ta, placeholder) {
+  if (!Speech || !isSecureContext) return;
+  btn.hidden = false;
+  if (placeholder) ta.placeholder = placeholder;
+  btn.onclick = () => (mic && mic.btn === btn ? mic.rec.stop() : startMic(btn, ta));
+}
+function stopMic() { if (mic) { mic.rec.abort(); } }
+function startMic(btn, ta) {
+  stopMic();
+  const rec = new Speech();
+  rec.lang = "en-IN"; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+  const before = ta.value && !/\s$/.test(ta.value) ? ta.value + " " : ta.value;
+  rec.onresult = (e) => {
+    const said = [...e.results].map((r) => r[0].transcript).join(" ").replace(/\s+/g, " ").trim();
+    ta.value = before + said;
+    ta.dispatchEvent(new Event("input"));  // grow the chat box
+  };
+  rec.onerror = (e) => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") toast("Please allow the microphone for this app, then tap the mic again.");
+    else if (e.error === "no-speech") toast("I didn't hear anything. Tap the mic and speak.");
+    else if (e.error === "network") toast("Voice typing needs the internet. Please type instead.");
+    else if (e.error !== "aborted") toast("Voice typing didn't work. Please try again or type.");
+  };
+  rec.onend = () => {
+    btn.classList.remove("listening"); btn.querySelector("span")?.replaceChildren("Speak");
+    if (mic?.rec === rec) mic = null;
+  };
+  try { rec.start(); } catch { return toast("Voice typing didn't work. Please try again or type."); }
+  mic = { rec, btn };
+  btn.classList.add("listening"); btn.querySelector("span")?.replaceChildren("Listening… tap to stop");
+}
+setupMic($("#chat-mic"), $("#chat-text"));
+setupMic($("#content-mic"), $("#content-text"), "Type or paste here, or tap Speak and talk.");
+
 $("#composer").onsubmit = async (e) => {
   e.preventDefault();
+  stopMic();  // nothing more gets added after he sends
   const ta = $("#chat-text");
   const text = ta.value.trim();
   const a = attach.chat;
