@@ -39,6 +39,11 @@ DEVICES = DATA / "devices.json"
 
 MODEL = os.environ.get("GCMV_MODEL", "claude-sonnet-5-5")
 MEMORY_MODEL = os.environ.get("GCMV_MEMORY_MODEL", "claude-haiku-5-5")  # the background notes (memory.py): cheap
+# Context size (tokens) above which the session is compacted once the agent is free (turn finished).
+# Images and old turns are dropped; a summary stays. Claude Code's own auto-compact (inside a turn)
+# is a safety net at a larger size, see AUTO_COMPACT_WINDOW.
+COMPACT_AT = int(os.environ.get("GCMV_COMPACT_AT", "100000"))
+AUTO_COMPACT_WINDOW = os.environ.get("GCMV_AUTO_COMPACT_WINDOW", "200000")
 CLAUDE_CLI = os.environ.get("GCMV_CLAUDE_CLI") or None  # None → SDK's bundled CLI
 
 # Device guard: "auto" (only for requests arriving via Cloudflare / https / public host),

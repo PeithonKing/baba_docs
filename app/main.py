@@ -452,7 +452,7 @@ async def api_message(job_id: str, text: str = Form(""), marks_on: str = Form(""
             "photos": [a["path"] for a in att if a["kind"] in ("photo", "mark")],
             "files": [a["name"] for a in att if a["kind"] not in ("photo", "mark")],
             "marked": any(a["kind"] == "mark" for a in att), "voice": _mark_spoken(text, spoken)[1]})
-    s.deliver(_compose(text, att, marks_on, spoken) + s.open_note())
+    s.deliver(_compose(text, att, marks_on, spoken))
     return {"ok": True}
 
 

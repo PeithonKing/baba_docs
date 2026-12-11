@@ -17,6 +17,12 @@ side — prompt, close_questions, show_where, Haiku notes — is untested until 
    it reconnects) via `sse-starlette` (already installed through `mcp`); the app reopens the stream
    when it comes back to the screen (camera, sleep, network back). Middlewares → plain ASGI, so a
    closed connection is noticed (BaseHTTPMiddleware breaks `is_disconnected`).
+2b. [done] Context size (11 Dec: one job reached ~420k tokens with 122 images, ~15% of the 5-hour quota
+   in 15 min). When a turn ends and the context is over 100k (`GCMV_COMPACT_AT`), the server sends
+   `/compact` (keeps document state, decisions, open questions; drops images). Silent; anything he sends
+   meanwhile goes in right after. Small edits after that don't compact again (context is small).
+   Claude Code's own auto-compact stays as a safety net inside long turns (window 200k → triggers ~167k).
+   Tested: `/compact` via the SDK in the pi5 container; the flow with a fake client.
 2. (Parked, needs a live agent to test) messages sent while the agent works → SDK `client.query()`
    mid-turn instead of our inbox. The inbox stays as is for now.
 
@@ -27,7 +33,8 @@ side — prompt, close_questions, show_where, Haiku notes — is untested until 
 4. [done] "Skip for now" under every question, added by the app (never by the agent). The agent is told it
    exists, gets "(skipped for now)" back, and does not ask again straight away.
 5. [done] `close_questions(ids, why)`: the agent closes questions already answered some other way or no
-   longer needed; each new message to the agent lists the questions still open (with ids).
+   longer needed. The open list is NOT added to every message any more (wasted tokens): the agent keeps
+   track itself (ask_user returns the ids of unanswered questions) and can call `open_questions` to check.
 6. [done] Shorter cards: 2–4 options; the `why` line only when it truly helps.
 
 ## Behaviour (prompt)

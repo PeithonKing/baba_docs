@@ -35,6 +35,11 @@ log = logging.getLogger("gcmv.agent")
 PROMPT = (Path(__file__).parent / "prompt.md").read_text()
 BUILTIN = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]
 IDLE_SECONDS = 30 * 60
+COMPACT = ("/compact Keep: which document this is and its current state (file names in the working folder, "
+           "where it is saved in his Nextcloud), every decision he made and his preferences, the questions still "
+           "open on his screen (with their ids) and what he answered, and what is left to do. Do not keep image "
+           "details: changes from his photos and pen marks are already in the document; look at the files again "
+           "if needed.")
 DOC_EXT = {".pdf", ".docx"}
 
 # Friendly activity lines for the chat (what he sees while Claude works)
@@ -112,6 +117,7 @@ class AgentSession:
         self.shutting_down = False  # server is stopping: not an error, keep the open question
         self.live_card: str | None = None  # id of the card the agent is waiting on right now
         self.inbox: list[str] = []  # things he sent while the agent was working (not waiting on him)
+        self.compacting = False  # shrinking the context after a turn (silent unless he sends something)
 
     # ---- events -----------------------------------------------------------
     @property
@@ -200,8 +206,9 @@ class AgentSession:
             so_far = [(q, a) for q, a in zip(qs, card_answers(now)) if a is not None]
             part = ("So far he answered:\n" + "\n".join(f"- {q.get('question')} → {a}" for q, a in so_far) + "\n\n"
                     if so_far else "")
+            rest = ", ".join(f"{card['id']}.{i + 1}" for i in card_open(now))
             return _text(
-                f"{part}The rest of these questions are not answered yet. They stay open on his screen and he can "
+                f"{part}The rest of these questions ({rest}) are not answered yet. They stay open on his screen and he can "
                 "answer them whenever he likes (the answers will reach you then) — do not ask them again. "
                 "Meanwhile he sent this:\n\n" + got["text"])
 
@@ -218,9 +225,16 @@ class AgentSession:
             self.emit({"type": "where", "target": args["target"]})
             return _text("It is glowing on his screen now.")
 
+        @tool("open_questions", "List the questions still open on his screen (with ids like 'c1a2b3c4.2') and "
+              "what he already answered on those cards. You normally know this yourself; use it only to check, "
+              "e.g. before asking something new after a long gap.", {"type": "object", "properties": {}})
+        async def open_questions(args: dict[str, Any]):
+            return _text(self.open_list() or "No questions are open.")
+
         @tool("close_questions", "Close questions that are still open on his screen because you already know "
               "the answer some other way (e.g. he typed it) or they no longer matter. ids look like 'c1a2b3c4.2' "
-              "(card id . question number), as listed with his messages. He sees a short note with `why`.",
+              "(card id . question number), as given when you asked or by open_questions. He sees a short note "
+              "with `why`.",
               {"type": "object", "properties": {
                   "ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
                   "why": {"type": "string", "description": "A few plain words for him, e.g. 'you said Letterhead'."}},
@@ -487,6 +501,7 @@ class AgentSession:
                 "PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""),
                 "NEXTCLOUD_APP_PASSWORD": "",  # Nextcloud goes through our tools
                 "TZ": "Asia/Kolkata",
+                "CLAUDE_CODE_AUTO_COMPACT_WINDOW": config.AUTO_COMPACT_WINDOW,  # safety net inside long turns
             },
             stderr=lambda line: log.debug("cli: %s", line),
             max_buffer_size=32 * 1024 * 1024,  # a tool result with a photo/page images is one big line (default 1 MB)
@@ -507,6 +522,7 @@ class AgentSession:
         self.task = asyncio.create_task(self._turn(text))
 
     async def _turn(self, text: str):
+        compact = False
         async with self.turn_lock:
             self.busy, self.last_used = True, time.time()
             self.emit({"type": "busy", "busy": True})
@@ -515,6 +531,7 @@ class AgentSession:
                 await self.client.query(text)
                 async for msg in self.client.receive_response():
                     self._handle(msg)
+                compact = await self._context_size() > config.COMPACT_AT
             except (Exception, asyncio.CancelledError) as e:
                 if self.shutting_down or _killed(e):
                     # Server stopping (signals hit the whole process group, so the CLI often dies
@@ -533,6 +550,34 @@ class AgentSession:
                 self.emit({"type": "busy", "busy": False})
                 if self.inbox and not self.shutting_down:
                     self.start_turn(self._take_inbox())
+                elif compact and not self.shutting_down and self.client:
+                    await self._compact()
+
+    async def _context_size(self) -> int:
+        try:
+            return int((await self.client.get_context_usage()).get("totalTokens") or 0)
+        except Exception:
+            log.exception("context usage")
+            return 0
+
+    async def _compact(self):
+        """The agent is free and the context is big: summarise it (drops images and old turns).
+        Runs under the turn lock, so anything he sends meanwhile waits and goes in right after."""
+        self.compacting = True
+        before = await self._context_size()
+        try:
+            await self.client.query(COMPACT)
+            async for msg in self.client.receive_response():
+                if isinstance(msg, ResultMessage) and msg.session_id:
+                    job = self.job
+                    job.session_id = msg.session_id
+                    job.save()
+            log.info("compacted job=%s (was %s tokens)", self.job_id, before)
+        except (Exception, asyncio.CancelledError):
+            log.exception("compact failed job=%s", self.job_id)
+            await self.close()
+        finally:
+            self.compacting = False
 
     def _handle(self, msg):
         if isinstance(msg, SystemMessage) and msg.subtype == "init":
@@ -576,6 +621,8 @@ class AgentSession:
         elif self.busy:
             self.inbox.append(text)
         else:
+            if self.compacting:  # the turn starts as soon as the tidy-up finishes
+                self.emit({"type": "busy", "busy": True})
             self.start_turn(text)
 
     # ---- question cards: answered one question at a time ----------------------------------
@@ -636,14 +683,16 @@ class AgentSession:
             self.deliver("He answered questions you asked earlier (they had stayed open on his screen):\n\n"
                          + format_answers(card["questions"], answers, message))
 
-    def open_note(self) -> str:
-        """The questions still open on his screen, for the agent (added to each message from him)."""
-        lines = [f"- {c['id']}.{i + 1}: {c['questions'][i].get('question', '')}"
-                 for c in self.job.open_cards for i in card_open(c)]
-        if not lines:
-            return ""
-        return ("\n\n(Questions still open on his screen — if his message already answers one, or it no longer "
-                "matters, close it with close_questions:\n" + "\n".join(lines) + ")")
+    def open_list(self) -> str:
+        """The questions still open on his screen and the answers so far on those cards (open_questions tool)."""
+        out = []
+        for c in self.job.open_cards:
+            ans = card_answers(c)
+            for i, q in enumerate(c["questions"]):
+                state = ("open" if i in card_open(c) else
+                         f"answered: {ans[i]}" if ans[i] is not None else "closed")
+                out.append(f"- {c['id']}.{i + 1}: {q.get('question', '')} — {state}")
+        return "\n".join(out)
 
 
 class Sessions:
