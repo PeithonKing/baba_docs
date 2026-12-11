@@ -239,11 +239,11 @@ class AgentSession:
         @tool("close_questions", "Close questions that are still open on his screen because you already know "
               "the answer some other way (e.g. he typed it) or they no longer matter. ids look like 'c1a2b3c4.2' "
               "(card id . question number), as given when you asked or by open_questions; [\"all\"] closes every "
-              "open question (e.g. he says to dismiss them, or you are about to ask them afresh). He sees a "
-              "short note with `why`.",
+              "open question (e.g. he says to dismiss them, or you are about to ask them afresh). In his chat "
+              "they only fold away as 'not needed' and `why` is not shown: if he should know, say it.",
               {"type": "object", "properties": {
                   "ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
-                  "why": {"type": "string", "description": "A few plain words for him, e.g. 'you said Letterhead'."}},
+                  "why": {"type": "string", "description": "A few plain words, e.g. 'you said Letterhead'."}},
                "required": ["ids", "why"]})
         async def close_questions(args: dict[str, Any]):
             done, bad = self.close_questions(args["ids"], args.get("why") or "no longer needed")

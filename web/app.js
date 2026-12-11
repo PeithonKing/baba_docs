@@ -316,7 +316,7 @@ async function openJob(id) {
   stopMarking(); pageInfo.new = []; pageInfo.original = [];
   setZoom(1);
   status = null; lastSeq = 0; hasPreview = false;
-  cardsById.clear(); openQs = []; renderDock();
+  cardsById.clear(); recorded.clear(); openQs = []; renderDock();
   let j;
   try { j = await api(`/api/jobs/${id}`); } catch { return (location.hash = "#/"); }
   if (run !== openJob.run) return;
@@ -406,8 +406,12 @@ function handleEvent(ev, replay) {
       cardsById.set(ev.id, ev);
       if (!replay) { setStatus(null); dockAdd(ev); }
       break;
-    case "qanswered": case "qclosed": dockRemove(ev.card, ev.q); break;
-    case "answered": { dockRemove(ev.id); const r = cardRecord(ev.id, ev.answers || []); if (r) add(r); renderDrafting(); break; }
+    case "qanswered": dockRemove(ev.card, ev.q); logQuestion(ev.card, ev.q, ev.answer); break;
+    case "qclosed": dockRemove(ev.card, ev.q); logQuestion(ev.card, ev.q, `(closed: ${ev.why})`); break;
+    case "answered":  // whole card done; also the only record in chats from before per-question answers
+      dockRemove(ev.id);
+      (ev.answers || []).forEach((a, i) => logQuestion(ev.id, i, a));
+      renderDrafting(); break;
     case "error": setStatus(null); add(el("div", "msg err", ev.text)); break;
     case "interrupted": setStatus(null); add(el("div", "msg note", ev.text)); break;
     case "title": job.title = ev.title; $("#top-title").textContent = ev.title; break;
@@ -442,8 +446,8 @@ function handleEvent(ev, replay) {
 // ---------------- questions ----------------
 // Every open question, from all the cards the agent asked, waits together in ONE stack at the bottom
 // of the chat (the "dock"), shown one at a time. Each answer (or "Skip for now") goes to the server
-// right away, so nothing is lost on a reload. A card is finished once all its questions are answered
-// or closed by the agent; it then shows in the chat as a short record of what he answered.
+// right away, so nothing is lost on a reload. In the chat, each one he answered or skipped, or the
+// agent closed, goes into a quiet folded line (logQuestion).
 const OTHER = "Other (write below)";
 const SKIP = "(skipped for now)";
 const cardsById = new Map();   // card id → card (from question events), for the records in the chat
@@ -615,23 +619,36 @@ function renderPick(body, q, chips, sync, submit) {
   update();
 }
 
-// A finished card, as a short record in the chat: each question with what he answered.
-function cardRecord(cardId, answers) {
-  const card = cardsById.get(cardId);
-  if (!card) return null;
-  const list = el("dl", "q-sum");
-  card.questions.forEach((q, i) => {
-    let a = answers[i];
-    if (Array.isArray(a)) a = a.join(", ");
-    if (a == null || a === "") return;
-    if (a === SKIP) a = "Skipped";
-    else if (String(a).startsWith("(closed:")) a = "Not needed any more";
-    list.append(el("dt", null, q.question), el("dd", null, a));
-  });
-  if (!list.children.length) return null;
-  const wrap = el("div", "q done"), body = el("div", "q-body");
-  body.append(list); wrap.append(body);
-  return wrap;
+// What became of the questions: a folded line in the chat ("✓ Yes, same files", or "2 answered ·
+// 5 not needed"); a tap opens it. Questions that follow each other share one line.
+const recorded = new Set();  // "card.i" already in the chat (a card's last event repeats its answers)
+function logQuestion(cardId, i, answer) {
+  const q = cardsById.get(cardId)?.questions[i], key = `${cardId}.${i}`;
+  if (!q || recorded.has(key) || answer == null || answer === "") return;
+  recorded.add(key);
+  if (Array.isArray(answer)) answer = answer.join(", ");
+  const kind = answer === SKIP ? "skipped" : String(answer).startsWith("(closed:") ? "closed" : "answered";
+
+  const box = $("#messages"), last = status ? status.previousElementSibling : box.lastElementChild;
+  let log = last?.classList.contains("qlog") ? last : null;
+  if (!log) {
+    log = el("details", "qlog");
+    const head = el("summary"); head.append(el("span"));
+    log.append(head, el("dl"));
+    log.ontoggle = () => { if (log.open) log.scrollIntoView({ block: "nearest" }); };
+    box.insertBefore(log, status);
+  }
+  const row = el("div", kind);
+  row.append(el("dt", null, q.question));
+  if (kind !== "closed") row.append(el("dd", null, kind === "skipped" ? "Skipped" : answer));
+  log.lastChild.append(row);
+
+  const n = (k) => log.lastChild.querySelectorAll(`.${k}`).length;
+  const done = n("answered"), skipped = n("skipped"), closed = n("closed");
+  log.firstChild.firstChild.textContent = done === 1 && !skipped && !closed
+    ? `✓ ${log.querySelector(".answered dd").textContent}`
+    : [done && `✓ ${done} answered`, skipped && `${skipped} skipped`,
+       closed && `${closed} ${closed === 1 ? "question" : "questions"} not needed`].filter(Boolean).join(" · ");
 }
 
 // ---------------- composer ----------------

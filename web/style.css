@@ -156,11 +156,8 @@ textarea:focus { outline: none; border-color: #bdbab2; }
 .chips { display: flex; flex-wrap: wrap; gap: .5rem; }
 .chip { border: 1px solid #d6d4cd; border-radius: 999px; padding: .5rem .95rem; background: var(--white); cursor: pointer; font-size: .9rem; }
 .chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
-.q.done .chip:not(.on) { display: none; }
-.q.done .chip.on { cursor: default; }
 .q form { display: flex; gap: .5rem; margin-top: .6rem; }
 .q form textarea { margin: 0; height: 2.8rem; resize: none; }
-.q.done form { display: none; }
 .q .note { margin: .6rem 0 0; color: var(--muted); font-size: .85rem; }
 .conflict .note { margin: -.3rem 0 .6rem; }
 .conflict.done .note { display: none; }
@@ -279,11 +276,18 @@ textarea:focus { outline: none; border-color: #bdbab2; }
 .grow { flex: 1; }
 .q.nudge { animation: nudge 1.4s ease-in-out 2; }
 @keyframes nudge { 50% { box-shadow: 0 0 0 6px rgba(28,28,26,.10); border-color: #bdbab2; } }
-.q.done { background: none; border-color: transparent; padding: 0; }
-.q.done .intro { display: none; }
-.q-sum { margin: 0; display: grid; gap: .35rem; }
-.q-sum dt { color: var(--muted); font-size: .8rem; }
-.q-sum dd { margin: 0 0 .3rem; justify-self: start; background: var(--accent); color: var(--accent-text); border-radius: 999px; padding: .3rem .8rem; font-size: .85rem; }
+/* questions already dealt with: one folded line in the chat */
+.qlog { flex: none; color: var(--muted); font-size: .85rem; }
+.qlog summary { display: flex; align-items: center; gap: .45rem; padding: .3rem 0; cursor: pointer; list-style: none; }
+.qlog summary::-webkit-details-marker { display: none; }
+.qlog summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qlog summary::after { content: "›"; flex: none; font-size: 1.15rem; line-height: 1; transition: transform .15s; }
+.qlog[open] summary::after { transform: rotate(90deg); }
+.qlog dl { margin: .35rem 0 0; padding-left: .8rem; border-left: 2px solid var(--line); display: grid; gap: .65rem; }
+.qlog dt { font-size: .8rem; }
+.qlog dd { margin: .1rem 0 0; color: var(--text); font-size: .9rem; }
+.qlog .skipped dd, .qlog .closed dt { color: var(--faint); }
+.qlog .closed dt::after { content: " · not needed"; }
 
 /* ---------- document side ---------- */
 .doc-bar { display: flex; align-items: center; gap: .5rem; padding: .45rem .9rem; border-bottom: 1px solid var(--line); background: var(--paper); }
