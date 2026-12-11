@@ -70,6 +70,9 @@ def _text(s: str, error: bool = False) -> dict:
     return {"content": [{"type": "text", "text": s}], "is_error": error}
 
 
+SKIPPED = "(skipped for now)"  # the answer sent by the app's own "Skip for now" button
+
+
 def format_answers(questions: list[dict], answers: list, message: str = "") -> str:
     """His answers to a question card, as text for the agent."""
     lines = []
@@ -83,6 +86,17 @@ def format_answers(questions: list[dict], answers: list, message: str = "") -> s
     if message:
         out += f"\n\nInstead of finishing the questions he wrote this message:\n<<<\n{message}\n>>>"
     return out
+
+
+def card_answers(card: dict) -> list:
+    """One entry per question: his answer, or why the agent closed it, or None if still open."""
+    a, c = card.get("answers") or {}, card.get("closed") or {}
+    return [a.get(str(i)) if str(i) in a else (f"(closed: {c[str(i)]})" if str(i) in c else None)
+            for i in range(len(card["questions"]))]
+
+
+def card_open(card: dict) -> list[int]:
+    return [i for i, x in enumerate(card_answers(card)) if x is None]
 
 
 class AgentSession:
@@ -126,8 +140,9 @@ class AgentSession:
                          "the answer comes as e.g. 'Thursday, 19 November 2026'. time: a clock, answer like '3:00 PM'. "
                          "For date/time, options are optional quick picks shown above the picker."},
                 "why": {"type": "string", "description": "Optional one short line under the question: why it matters."},
-                "options": {"type": "array", "items": {"type": "string"}, "maxItems": 8,
-                            "description": "Tap-able answers (short). Leave empty only if he must type."},
+                "options": {"type": "array", "items": {"type": "string"}, "maxItems": 6,
+                            "description": "2–4 short tap-able answers. Leave empty only if he must type. "
+                            "Never add a 'skip' / 'later' / 'you decide' option: the app adds 'Skip for now' itself."},
                 "multiple": {"type": "boolean", "description": "He may pick several options."},
                 "other": {"type": "boolean", "description": "Add 'Other (write below)' so he can type his own answer."},
                 "point_at": {"type": "string", "description": "Exact text on the current document page to circle "
@@ -141,7 +156,10 @@ class AgentSession:
         @tool(
             "ask_user",
             "Ask the headmaster one or more questions on a tap-able card and wait for all his answers. "
-            "He sees them one at a time and they come back together. Use for EVERY question to him.",
+            "He sees them one at a time (all open questions are shown together at the bottom of his chat) and "
+            "they come back together. Use for EVERY question to him. Every question automatically gets a "
+            f"'Skip for now' button; a skipped question comes back as {SKIPPED}: carry on without it (make a "
+            "visible choice or leave a gap like [date?]) and do not ask it again straight away.",
             {
                 "type": "object",
                 "properties": {
@@ -162,7 +180,8 @@ class AgentSession:
                     q["other"] = False
                 elif not q["options"]:
                     q["other"] = True
-            card = {"id": "c" + os.urandom(4).hex(), "questions": qs, "intro": args.get("intro") or ""}
+            card = {"id": "c" + os.urandom(4).hex(), "questions": qs, "intro": args.get("intro") or "",
+                    "answers": {}, "closed": {}}
             job = self.job
             job.open_cards.append(card)
             job.save()
@@ -177,10 +196,40 @@ class AgentSession:
                 self.answer, self.live_card = None, None
             if got["kind"] == "answers":
                 return _text(format_answers(qs, got["answers"], got.get("message") or ""))
+            now = next((c for c in self.job.open_cards if c["id"] == card["id"]), card)
+            so_far = [(q, a) for q, a in zip(qs, card_answers(now)) if a is not None]
+            part = ("So far he answered:\n" + "\n".join(f"- {q.get('question')} → {a}" for q, a in so_far) + "\n\n"
+                    if so_far else "")
             return _text(
-                "He has not answered these questions yet. They stay open on his screen and he can answer "
-                "them whenever he likes (the answers will reach you then) — do not ask them again. "
+                f"{part}The rest of these questions are not answered yet. They stay open on his screen and he can "
+                "answer them whenever he likes (the answers will reach you then) — do not ask them again. "
                 "Meanwhile he sent this:\n\n" + got["text"])
+
+        @tool("show_where", "Make one button on his screen glow yellow for a few seconds, to show him where "
+              "to tap (e.g. when you tell him he can mark the page with his pen, or where the saved file opens). "
+              "Use when it helps him learn, not every time.",
+              {"type": "object", "properties": {"target": {"type": "string", "enum": [
+                  "pen", "photo", "mic", "send", "download", "share", "saved", "questions", "document",
+                  "original", "zoom"], "description": "pen = mark the page; photo = the + button for photos/files; "
+                  "mic = voice typing; saved = the 'Saved' button that opens the file in his Nextcloud; "
+                  "questions = the open questions; document = the document pages; original = switch to "
+                  "the original file."}}, "required": ["target"]})
+        async def show_where(args: dict[str, Any]):
+            self.emit({"type": "where", "target": args["target"]})
+            return _text("It is glowing on his screen now.")
+
+        @tool("close_questions", "Close questions that are still open on his screen because you already know "
+              "the answer some other way (e.g. he typed it) or they no longer matter. ids look like 'c1a2b3c4.2' "
+              "(card id . question number), as listed with his messages. He sees a short note with `why`.",
+              {"type": "object", "properties": {
+                  "ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                  "why": {"type": "string", "description": "A few plain words for him, e.g. 'you said Letterhead'."}},
+               "required": ["ids", "why"]})
+        async def close_questions(args: dict[str, Any]):
+            done, bad = self.close_questions(args["ids"], args.get("why") or "no longer needed")
+            msg = (f"Closed: {', '.join(done)}." if done else "Nothing closed.") + (
+                f" Not open (already answered or unknown): {', '.join(bad)}." if bad else "")
+            return _text(msg, not done)
 
         @tool("compile_pdf", "Build the PDF from a typst source file in the working folder (default main.typ). "
               "Returns errors to fix, or success. The new PDF is shown to him automatically.",
@@ -402,7 +451,7 @@ class AgentSession:
             await nextcloud.delete(args["path"])
             return _text("deleted (it is in his Nextcloud trash for a while)")
 
-        return [ask_user, compile_pdf, render_docx, show_document, convert, set_title, use_template,
+        return [ask_user, close_questions, show_where, compile_pdf, render_docx, show_document, convert, set_title, use_template,
                 nc_list, nc_search, nc_download, nc_save, nc_move, nc_delete]
 
     def _preview(self, fmt: str | None = None):
@@ -473,7 +522,7 @@ class AgentSession:
                     # open question stays answerable.
                     log.info("job %s paused (%r)", self.job_id, e)
                     await self.close()
-                    if not self.job.pending_question:
+                    if not self.job.open_cards:
                         self.emit({"type": "interrupted", "text": "Stopped before finishing. Send a message to continue."})
                     return
                 log.exception("turn failed")
@@ -529,26 +578,72 @@ class AgentSession:
         else:
             self.start_turn(text)
 
-    def answer_card(self, card_id: str | None, answers: list, message: str = "") -> bool:
-        """His answers to a card. Returns False if there is no such open card."""
+    # ---- question cards: answered one question at a time ----------------------------------
+    def answer_question(self, card_id: str, i: int, answer) -> bool:
+        """One answer (or "Skip for now"). Returns False if that question is not open any more."""
         job = self.job
-        card = next((c for c in job.open_cards if c["id"] == card_id), None) if card_id else None
-        if card is None and not card_id and job.pending_question:  # card from before cards had ids
-            old = job.pending_question
-            card = {"id": None, "questions": old.get("questions") or [{"question": old.get("question", "")}]}
+        card = next((c for c in job.open_cards if c["id"] == card_id), None)
+        if card is None or i not in card_open(card):
+            return False
+        card.setdefault("answers", {})[str(i)] = answer
+        job.save()
+        self.emit({"type": "qanswered", "card": card_id, "q": i, "answer": answer})
+        if not card_open(card):
+            self._finish_card(job, card, from_him=True)
+        return True
+
+    def answer_card(self, card_id: str, answers: list, message: str = "") -> bool:
+        """All answers of a card at once (the app before per-question answers)."""
+        job = self.job
+        card = next((c for c in job.open_cards if c["id"] == card_id), None)
         if card is None:
             return False
-        job.open_cards = [c for c in job.open_cards if c is not card and c.get("id") != card["id"]]
-        if card["id"] is None:
-            job.pending_question = None
+        for i in card_open(card):
+            card.setdefault("answers", {})[str(i)] = answers[i] if i < len(answers) else SKIPPED
         job.save()
+        self._finish_card(job, card, from_him=True, message=message)
+        return True
+
+    def close_questions(self, ids: list[str], why: str) -> tuple[list[str], list[str]]:
+        """The agent closes questions it no longer needs answered. Returns (closed, not open)."""
+        job = self.job
+        done, bad, finished = [], [], []
+        for qid in ids:
+            cid, _, n = str(qid).strip().partition(".")
+            card = next((c for c in job.open_cards if c["id"] == cid), None)
+            i = int(n) - 1 if n.isdigit() else -1
+            if card is None or i not in card_open(card):
+                bad.append(qid)
+                continue
+            card.setdefault("closed", {})[str(i)] = why
+            done.append(qid)
+            self.emit({"type": "qclosed", "card": cid, "q": i, "why": why})
+            if not card_open(card) and card not in finished:
+                finished.append(card)
+        job.save()
+        for card in finished:  # all of a card settled: he answered some, the agent closed the rest
+            self._finish_card(job, card, from_him=bool(card.get("answers")))
+        return done, bad
+
+    def _finish_card(self, job: Job, card: dict, from_him: bool, message: str = ""):
+        job.open_cards = [c for c in job.open_cards if c["id"] != card["id"]]
+        job.save()
+        answers = card_answers(card)
         self.emit({"type": "answered", "id": card["id"], "answers": answers, "message": message})
-        if self.live_card and self.live_card == card["id"] and self.answer and not self.answer.done():
+        if self.live_card == card["id"] and self.answer and not self.answer.done():
             self.answer.set_result({"kind": "answers", "answers": answers, "message": message})
-        else:
+        elif from_him:
             self.deliver("He answered questions you asked earlier (they had stayed open on his screen):\n\n"
                          + format_answers(card["questions"], answers, message))
-        return True
+
+    def open_note(self) -> str:
+        """The questions still open on his screen, for the agent (added to each message from him)."""
+        lines = [f"- {c['id']}.{i + 1}: {c['questions'][i].get('question', '')}"
+                 for c in self.job.open_cards for i in card_open(c)]
+        if not lines:
+            return ""
+        return ("\n\n(Questions still open on his screen — if his message already answers one, or it no longer "
+                "matters, close it with close_questions:\n" + "\n".join(lines) + ")")
 
 
 class Sessions:

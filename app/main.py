@@ -8,12 +8,13 @@ import mimetypes
 import time
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote
 
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response,
-                               StreamingResponse)
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from sse_starlette import EventSourceResponse, ServerSentEvent
+from starlette.datastructures import MutableHeaders
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 
@@ -51,10 +52,28 @@ async def _signature_loop():
         await asyncio.sleep(30 * 60)
 
 
+def _close_stale_cards(done: list) -> list:
+    """Once: question cards left open for days on finished documents would all pile up in the new
+    combined question stack. Close those (jobs untouched for 3+ days); kept in job.closed_cards."""
+    if "close-stale-cards" in done:
+        return done
+    cutoff = time.time() - 3 * 86400
+    for j in jobs.all_jobs():
+        if j.open_cards and j.updated < cutoff:
+            j.closed_cards += j.open_cards
+            j.open_cards = []
+            j.save(touch=False)
+    return done + ["close-stale-cards"]
+
+
 async def _migrate_once():
-    """One-time changes to his Nextcloud (e.g. Notices → Letterhead), recorded so they run once."""
+    """One-time changes (e.g. Notices → Letterhead in his Nextcloud), recorded so they run once."""
     marker = config.DATA / "migrations.json"
     done = json.loads(marker.read_text()) if marker.exists() else []
+    new = _close_stale_cards(done)
+    if new != done:
+        marker.write_text(json.dumps(new))
+        done = new
     if "letterhead-folder" in done or not nextcloud.configured():
         return
     try:
@@ -76,24 +95,39 @@ async def _migrate_once():
         log.info("moved in Nextcloud: %s", "; ".join(moved))
 
 
-app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-app.add_middleware(guard.DeviceGuard)
-
-
-@app.middleware("http")
-async def cache_rules(request: Request, call_next):
+class CacheRules:
     """A file asked for by its current fingerprint (?v=<hash>, see _build) can never change, so the
     browser keeps it for good and skips the round trip. Everything else of ours is revalidated
-    every time (Cloudflare would otherwise cache /static/*.js|css for hours)."""
-    resp = await call_next(request)
-    path = request.url.path
-    if path.startswith("/static/"):
-        name = path.removeprefix("/static/")
-        fresh = resp.status_code == 200 and request.query_params.get("v") and VERS.get(name) == request.query_params["v"]
-        resp.headers["Cache-Control"] = "public, max-age=31536000, immutable" if fresh else "no-cache"
-    elif path in ("/", "/sw.js", "/manifest.webmanifest"):
-        resp.headers["Cache-Control"] = "no-cache"
-    return resp
+    every time (Cloudflare would otherwise cache /static/*.js|css for hours).
+    Plain ASGI middleware: it only sets a header on the response start, so streams pass untouched."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        path = scope["path"]
+        v = parse_qs(scope.get("query_string", b"").decode()).get("v", [None])[0]
+
+        async def send_with_rule(message):
+            if message["type"] == "http.response.start":
+                rule = None
+                if path.startswith("/static/"):
+                    fresh = message["status"] == 200 and v and VERS.get(path.removeprefix("/static/")) == v
+                    rule = "public, max-age=31536000, immutable" if fresh else "no-cache"
+                elif path in ("/", "/sw.js", "/manifest.webmanifest"):
+                    rule = "no-cache"
+                if rule:
+                    MutableHeaders(scope=message)["Cache-Control"] = rule
+            await send(message)
+
+        await self.app(scope, receive, send_with_rule)
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(guard.DeviceGuard)
+app.add_middleware(CacheRules)  # added last = outermost
 
 # ---- pages & app files ---------------------------------------------------------
 # Every deploy must reach the installed app (PWA) without reinstalling it:
@@ -266,7 +300,17 @@ async def _gather(job: jobs.Job, files: list[UploadFile], nc_paths: list[str], p
     return got
 
 
-def _compose(text: str, att: list[dict], marks_on: str = "") -> str:
+def _mark_spoken(text: str, spoken: list[str]) -> tuple[str, bool]:
+    """Wrap the voice-typed parts as [voice: …] so the agent knows which words may be misheard."""
+    found = False
+    for part in sorted({p.strip() for p in spoken if p and p.strip()}, key=len, reverse=True):
+        if part in text and f"[voice: {part}]" not in text:
+            text = text.replace(part, f"[voice: {part}]", 1)
+            found = True
+    return text, found
+
+
+def _compose(text: str, att: list[dict], marks_on: str = "", spoken: list[str] | None = None) -> str:
     parts = []
     marks = [a for a in att if a["kind"] == "mark"]
     other = [a for a in att if a["kind"] != "mark"]
@@ -277,9 +321,12 @@ def _compose(text: str, att: list[dict], marks_on: str = "") -> str:
     if marks:
         which = "the original file" if marks_on == "original" else "the current document"
         parts.append(f"He marked {which} with his pen (red ink): " + ", ".join(a["path"] for a in marks) +
-                     ". Look at the marks; confirm with him what he wants before changing anything.")
+                     ". Look at the marks and apply them (see 'Pen marks' in your instructions).")
     if text.strip():
-        parts.append(f"His message:\n<<<\n{text.strip()}\n>>>")
+        body, voiced = _mark_spoken(text.strip(), spoken or [])
+        note = (" (parts in [voice: …] were spoken with voice typing and may have misheard words; the rest he "
+                "typed himself)") if voiced else ""
+        parts.append(f"His message{note}:\n<<<\n{body}\n>>>")
     return "\n\n".join(parts) or "(empty message)"
 
 
@@ -307,7 +354,7 @@ async def api_jobs():
 @app.post("/api/jobs")
 async def api_create(template: str = Form(...), format: str = Form("pdf"), text: str = Form(""),
                      device: str = Form(""), nc_paths: list[str] = Form(default=[]),
-                     photos: list[UploadFile] = File(default=[])):
+                     photos: list[UploadFile] = File(default=[]), spoken: list[str] = Form(default=[])):
     try:
         job = jobs.create(template, format)
     except ValueError:
@@ -315,8 +362,8 @@ async def api_create(template: str = Form(...), format: str = Form("pdf"), text:
     att = await _gather(job, photos, nc_paths)
     s = sessions.get(job)
     s.emit({"type": "user", "text": text.strip(), "photos": [a["path"] for a in att if a["kind"] == "photo"],
-            "files": [a["name"] for a in att if a["kind"] != "photo"]})
-    body = _compose(text, att)
+            "files": [a["name"] for a in att if a["kind"] != "photo"], "voice": _mark_spoken(text, spoken)[1]})
+    body = _compose(text, att, spoken=spoken)
     if not text.strip() and not att:
         body = "He has not given any content yet. Start by asking him what this document is about."
     s.start_turn(_intro(job, device) + "\n\n" + body)
@@ -393,8 +440,9 @@ async def api_job(job_id: str):
 @app.post("/api/jobs/{job_id}/message")
 async def api_message(job_id: str, text: str = Form(""), marks_on: str = Form(""),
                       nc_paths: list[str] = Form(default=[]), photos: list[UploadFile] = File(default=[]),
-                      marks: list[UploadFile] = File(default=[])):
-    """A message, photos/files or pen marks. Accepted at any time (see AgentSession.deliver)."""
+                      marks: list[UploadFile] = File(default=[]), spoken: list[str] = Form(default=[])):
+    """A message, photos/files or pen marks. Accepted at any time (see AgentSession.deliver).
+    `spoken`: the parts of the text that came from voice typing (and that he did not edit)."""
     j = _job_or_404(job_id)
     s = sessions.get(j)
     att = await _gather(j, photos, nc_paths) + await _gather(j, marks, [], prefix="mark")
@@ -402,16 +450,29 @@ async def api_message(job_id: str, text: str = Form(""), marks_on: str = Form(""
         raise HTTPException(400)
     s.emit({"type": "user", "text": text.strip(),
             "photos": [a["path"] for a in att if a["kind"] in ("photo", "mark")],
-            "files": [a["name"] for a in att if a["kind"] not in ("photo", "mark")]})
-    s.deliver(_compose(text, att, marks_on))
+            "files": [a["name"] for a in att if a["kind"] not in ("photo", "mark")],
+            "marked": any(a["kind"] == "mark" for a in att), "voice": _mark_spoken(text, spoken)[1]})
+    s.deliver(_compose(text, att, marks_on, spoken) + s.open_note())
     return {"ok": True}
 
 
 @app.post("/api/jobs/{job_id}/answer")
 async def api_answer(job_id: str, request: Request):
-    """His answers to one question card ({"id", "answers"}). Accepted at any time."""
+    """His answer to one question ({"id": card id, "q": index, "answer"}), or to a whole card ({"id",
+    "answers"}, the app before per-question answers). Accepted at any time."""
     j = _job_or_404(job_id)
     body = await request.json()
+    if "q" in body:
+        try:
+            i = int(body["q"])
+        except (TypeError, ValueError):
+            raise HTTPException(400)
+        answer = body.get("answer")
+        if answer in (None, "", []):
+            raise HTTPException(400)
+        if not sessions.get(j).answer_question(str(body.get("id") or ""), i, answer):
+            raise HTTPException(409, "already answered")
+        return {"ok": True}
     answers = body.get("answers")
     if answers is None and body.get("answer"):  # old single-answer form
         answers = [body["answer"]]
@@ -426,31 +487,38 @@ async def api_answer(job_id: str, request: Request):
 
 @app.get("/api/jobs/{job_id}/stream")
 async def api_stream(job_id: str, request: Request, after: int = 0):
+    """Live updates (server-sent events). Each event carries its seq as `id:`, so when the browser
+    reconnects by itself it sends Last-Event-ID and we resume right after it. sse-starlette sends the
+    pings (as a visible "ping" event, so the app can tell a quiet stream from a dead one) and stops
+    this generator when he goes away."""
     j = _job_or_404(job_id)
     s = sessions.get(j)
-    q: asyncio.Queue = asyncio.Queue()
-    s.subscribers.add(q)
+    try:
+        after = int(request.headers.get("last-event-id") or after)
+    except ValueError:
+        pass
+
+    def sse(ev: dict) -> ServerSentEvent:
+        return ServerSentEvent(data=json.dumps(ev, ensure_ascii=False), id=str(ev["seq"]))
 
     async def gen():
+        q: asyncio.Queue = asyncio.Queue()
+        s.subscribers.add(q)  # before the catch-up, so nothing emitted meanwhile is missed
         try:
             last = after
-            for ev in j.events(after):  # catch up on anything missed
+            for ev in j.events(after):
                 last = ev["seq"]
-                yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
-            while not await request.is_disconnected():
-                try:
-                    ev = await asyncio.wait_for(q.get(), 20)
-                except TimeoutError:
-                    yield ": ping\n\n"
-                    continue
+                yield sse(ev)
+            while True:
+                ev = await q.get()
                 if ev["seq"] > last:
                     last = ev["seq"]
-                    yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                    yield sse(ev)
         finally:
             s.subscribers.discard(q)
 
-    return StreamingResponse(gen(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    return EventSourceResponse(gen(), ping=15, ping_message_factory=lambda: ServerSentEvent(event="ping", data=""),
+                               headers={"X-Accel-Buffering": "no"})
 
 
 @app.get("/api/jobs/{job_id}/file/{name}")

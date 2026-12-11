@@ -11,7 +11,6 @@ import secrets
 import time
 
 from fastapi import Request
-from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import PlainTextResponse
 
 from . import config
@@ -108,11 +107,18 @@ def guard_applies(request: Request) -> bool:
     return from_internet(request)
 
 
-class DeviceGuard(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next):
-        p = request.url.path
-        if p.startswith("/enroll/") or p in PUBLIC_PATHS or not guard_applies(request):
-            return await call_next(request)
-        if device_for(request) is None:
-            return PlainTextResponse("Not Found", status_code=404)
-        return await call_next(request)
+class DeviceGuard:
+    """Plain ASGI middleware (not BaseHTTPMiddleware, which breaks disconnect detection on the live
+    update stream)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            request = Request(scope)
+            p = request.url.path
+            open_path = p.startswith("/enroll/") or p in PUBLIC_PATHS or not guard_applies(request)
+            if not open_path and device_for(request) is None:
+                return await PlainTextResponse("Not Found", status_code=404)(scope, receive, send)
+        await self.app(scope, receive, send)

@@ -292,8 +292,6 @@ textarea:focus { outline: none; border-color: #bdbab2; }
 .seg.mini button { padding: .35rem .8rem; }
 .seg.mini.locked { opacity: .5; pointer-events: none; }
 .pen-bar { display: flex; align-items: center; gap: .4rem; }
-#pen.glow { animation: glow 1.6s ease-in-out 3; }
-@keyframes glow { 50% { box-shadow: 0 0 0 6px rgba(212,36,27,.16); border-color: #d4241b; } }
 .pen-hint { margin: 0; padding: .45rem .9rem; font-size: .85rem; color: var(--muted); background: #fff7f6; border-bottom: 1px solid var(--line); }
 .desk { position: relative; }
 .desk.marking { touch-action: none; }
@@ -325,7 +323,7 @@ textarea:focus { outline: none; border-color: #bdbab2; }
 @keyframes pop { 40% { transform: scale(1.3); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .q.enter, .q-body.slide, .q .chips .chip, .q.nudge, #pen.glow, .picker, .sync.just svg { animation: none !important; }
+  .q.enter, .q-body.slide, .q .chips .chip, .q.nudge, .picker, .sync.just svg { animation: none !important; }
   .sheet.typing i { animation-duration: 6s; }
   .hl { animation: hl 4s linear both; }
 }
@@ -363,7 +361,7 @@ body.marking-full #top { display: none !important; }
   display: flex; align-items: center; gap: .55rem; border-radius: 999px; padding: .7rem 1.15rem; font-weight: 500; font-size: .92rem;
   white-space: nowrap; cursor: pointer; border: 1px solid var(--line); background: var(--white); color: var(--muted);
   box-shadow: 0 6px 20px rgba(0,0,0,.12); }
-.waiting.ask { background: var(--accent); color: var(--accent-text); border-color: var(--accent); animation: pill-in .3s ease-out, pill-pulse 2.6s ease-in-out .3s infinite; }
+.waiting.ask { background: var(--err); color: #fff; border-color: var(--err); animation: pill-in .3s ease-out, pill-pulse 2.6s ease-in-out .3s infinite; }
 .waiting svg { width: 20px; height: 20px; }
 @keyframes pill-in { from { opacity: 0; transform: translate(-50%, 10px); } }
 @keyframes pill-pulse { 50% { box-shadow: 0 6px 20px rgba(0,0,0,.12), 0 0 0 7px rgba(28,28,26,.12); } }
@@ -409,3 +407,23 @@ body.marking-full #top { display: none !important; }
 .mic-btn[hidden] { display: none; }
 .mic-btn.listening { border-color: #d4241b; background: #fdecea; }
 @media (prefers-reduced-motion: reduce) { .mic.listening svg { animation: none; } }
+
+/* the question dock: every open question, one at a time, just above the message box */
+.dock { margin: 0 .75rem .3rem; max-height: 55vh; overflow-y: auto; }
+.dock .q { box-shadow: 0 6px 20px rgba(0,0,0,.08); border-color: var(--accent); }
+.dock .q.sending { opacity: .6; pointer-events: none; }
+.q-count { font-size: .75rem; color: var(--muted); margin-bottom: .45rem; letter-spacing: .02em; }
+.q-nav .link.skip { font-size: .85rem; }
+
+/* attention colours (see attention() in app.js): one at a time */
+.attn-next { animation: attn-next 1.5s ease-in-out infinite; position: relative; z-index: 2; }
+.attn-problem { animation: attn-problem 1.5s ease-in-out infinite; }
+.attn-done { animation: attn-done 1.4s ease-out; }
+@keyframes attn-next { 50% { box-shadow: 0 0 0 7px rgba(245,190,20,.55); background-color: #fff3c4; } }
+@keyframes attn-problem { 50% { box-shadow: 0 0 0 6px rgba(212,36,27,.25); } }
+@keyframes attn-done { 0%, 60% { box-shadow: 0 0 0 6px rgba(45,122,70,.35); } 100% { box-shadow: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .attn-next { animation: none; box-shadow: 0 0 0 4px rgba(245,190,20,.7); }
+  .attn-problem { animation: none; box-shadow: 0 0 0 4px rgba(212,36,27,.4); }
+  .attn-done { animation: none; }
+}

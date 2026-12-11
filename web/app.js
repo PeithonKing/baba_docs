@@ -24,6 +24,7 @@ const PEN_OK = DEVICE === "tablet" || new URLSearchParams(location.search).has("
 let templates = [];
 let job = null;           // current job object
 let stream = null;        // EventSource
+const LAYOUTS = new URLSearchParams(location.search).has("layouts");  // show the layout switch (see setLayout)
 let lastSeq = 0;
 let status = null;        // the single "working…" line
 let busy = false;
@@ -47,7 +48,7 @@ function show(id, title) {
   $("#top").classList.toggle("wide", id === "job");
   $("#top-title").textContent = title || "";
   if (id !== "job") $("#doc-actions").hidden = true;
-  $("#layout-seg").hidden = id !== "job";
+  $("#layout-seg").hidden = id !== "job" || !LAYOUTS;
   closeMenus();
 }
 function fmtDate(t) {
@@ -160,13 +161,14 @@ function attachForm(fd, target) {
 function showContent(tpl, fmt) {
   show("content", tpl.name);
   attach.content = { files: [], nc: [] }; renderAttach("content");
-  $("#content-text").value = "";
+  $("#content-text").value = ""; $("#content-text").spoken = [];
   $("#start").onclick = async () => {
     stopMic();
     const text = $("#content-text").value.trim();
     $("#start").disabled = true; $("#start").textContent = "Starting…";
     const fd = new FormData();
     fd.append("template", tpl.id); fd.append("format", fmt); fd.append("text", text); fd.append("device", DEVICE);
+    for (const p of $("#content-text").spoken || []) fd.append("spoken", p);
     attachForm(fd, "content");
     try {
       const j = await api("/api/jobs", { method: "POST", body: fd });
@@ -314,6 +316,7 @@ async function openJob(id) {
   stopMarking(); pageInfo.new = []; pageInfo.original = [];
   setZoom(1);
   status = null; lastSeq = 0; hasPreview = false;
+  cardsById.clear(); openQs = []; renderDock();
   let j;
   try { j = await api(`/api/jobs/${id}`); } catch { return (location.hash = "#/"); }
   if (run !== openJob.run) return;
@@ -327,16 +330,29 @@ async function openJob(id) {
   if (run !== openJob.run) return;
   setView(job.outputs.preview || !job.original ? "new" : "original");
   renderSave();
-  if (job.pending_question && !openCard())
-    handleEvent({ type: "question", ...job.pending_question }, true);
-  // question survived a server restart: still answerable
+  dockFromCards(job.open_cards);  // every open question, also after a reload or server restart
   connect();
 }
 
+// Live updates. The browser reconnects by itself after a dropped connection (and resumes from the
+// last event it got). What it cannot notice is a connection that silently died, e.g. while he was in
+// the camera app or the tablet slept: so the stream is reopened whenever the app comes back to the
+// screen or the network returns, and when nothing (not even the server's ping) has arrived for 45 s.
+let heardAt = 0;
 function connect() {
+  stream?.close();
+  heardAt = Date.now();
   stream = new EventSource(`/api/jobs/${job.id}/stream?after=${lastSeq}`);
-  stream.onmessage = (m) => handleEvent(JSON.parse(m.data), false);
+  stream.onmessage = (m) => { heardAt = Date.now(); handleEvent(JSON.parse(m.data), false); };
+  stream.addEventListener("ping", () => { heardAt = Date.now(); });
+  stream.onerror = () => {  // CLOSED = the browser gave up (e.g. server restarting): try again shortly
+    if (stream.readyState === EventSource.CLOSED) setTimeout(() => { if (job && stream?.readyState === EventSource.CLOSED) connect(); }, 3000);
+  };
 }
+function reconnectIfOpen() { if (job && stream && document.visibilityState === "visible") connect(); }
+document.addEventListener("visibilitychange", reconnectIfOpen);
+addEventListener("online", reconnectIfOpen);
+setInterval(() => { if (job && stream && document.visibilityState === "visible" && Date.now() - heardAt > 45000) connect(); }, 15000);
 
 // The chat follows the newest message. If he scrolls up to read, it stays there and a ↓ button
 // brings him back; content that grows later (photos loading, a card's next step) keeps it at the bottom.
@@ -376,7 +392,7 @@ function handleEvent(ev, replay) {
   const add = (node) => { status ? box.insertBefore(node, status) : box.append(node); };
   switch (ev.type) {
     case "user": {
-      if (ev.answer) { cardDone(openCard(), [ev.text]); break; } // old single-question answers
+      if (ev.answer) break;  // old single-question answers (the record below shows them)
       if (ev.opened) { add(el("div", "msg note", `Opened ${(ev.files || [])[0] || "the file"}`)); break; }
       if (!ev.text && !(ev.photos || []).length && !(ev.files || []).length) break;
       add(userBubble(ev)); break;
@@ -385,12 +401,18 @@ function handleEvent(ev, replay) {
     case "activity":
       if (!replay) { setStatus(ev.text); if (/PDF|Word|document/.test(ev.text)) setUpdating(true); }
       break;
-    case "question": setStatus(null); box.append(questionCard(normalizeCard(ev), replay)); renderDrafting(); break;
-    case "answered": cardDone(ev.id ? $(`.q[data-id="${ev.id}"]`) : openCard(), ev.answers || []); renderDrafting(); break;
+    case "question":  // replay: the open ones come from job.open_cards (with what is answered so far)
+      if (!ev.questions) break;  // very old single-question form
+      cardsById.set(ev.id, ev);
+      if (!replay) { setStatus(null); dockAdd(ev); }
+      break;
+    case "qanswered": case "qclosed": dockRemove(ev.card, ev.q); break;
+    case "answered": { dockRemove(ev.id); const r = cardRecord(ev.id, ev.answers || []); if (r) add(r); renderDrafting(); break; }
     case "error": setStatus(null); add(el("div", "msg err", ev.text)); break;
     case "interrupted": setStatus(null); add(el("div", "msg note", ev.text)); break;
     case "title": job.title = ev.title; $("#top-title").textContent = ev.title; break;
     case "template": job.template = ev.template; job.format = ev.format; break;
+    case "where": if (!replay) showWhere(ev.target); break;
     case "preview":
       if (!replay && "save_state" in ev) job.save_state = ev.save_state; // replay: the job's own state is newer
       if (ev.format) job.format = ev.format;
@@ -403,7 +425,7 @@ function handleEvent(ev, replay) {
       break;
     case "saved":
       if (ev.doc && !replay) { job.save_state = ev.save_state; job.last_saved = { path: ev.path, fileid: ev.fileid }; }
-      if (!replay) renderSave(true);
+      if (!replay) { renderSave(true); if (ev.doc) attention($("#sync"), "done"); }
       break;
     case "busy":
       if (!replay) {
@@ -417,118 +439,142 @@ function handleEvent(ev, replay) {
   renderPill();
 }
 
-// ---------------- question cards ----------------
-// A card holds 1–12 questions; he answers them one at a time; all answers go back together.
-function normalizeCard(ev) {
-  if (ev.questions) return ev;
-  return { questions: [{ question: ev.question, options: ev.options || [], other: !!ev.allow_text || !(ev.options || []).length }], intro: "" };
-}
-const openCard = () => $$(".q:not(.done)").pop();
-
-function questionCard(card, replay) {
-  const qs = card.questions;
-  const wrap = el("div", "q");
-  wrap.card = card;
-  if (card.id) wrap.dataset.id = card.id;
-  wrap.answers = qs.map((q) => (q.multiple ? [] : null));
-  wrap.others = qs.map(() => "");
-  if (card.intro) wrap.append(el("p", "intro", card.intro));
-  const body = el("div", "q-body"); wrap.append(body);
-  wrap.step = 0;
-  wrap.render = () => renderStep(wrap);
-  if (!replay && !REDUCED) wrap.classList.add("enter");
-  wrap.render();
-  return wrap;
-}
-
-function answerText(wrap, i) {
-  const a = wrap.answers[i], other = wrap.others[i].trim();
-  const parts = Array.isArray(a) ? a.filter((x) => x !== OTHER) : a && a !== OTHER ? [a] : [];
-  if (other) parts.push(other);
-  return Array.isArray(a) ? parts : parts.join(", ");
-}
+// ---------------- questions ----------------
+// Every open question, from all the cards the agent asked, waits together in ONE stack at the bottom
+// of the chat (the "dock"), shown one at a time. Each answer (or "Skip for now") goes to the server
+// right away, so nothing is lost on a reload. A card is finished once all its questions are answered
+// or closed by the agent; it then shows in the chat as a short record of what he answered.
 const OTHER = "Other (write below)";
+const SKIP = "(skipped for now)";
+const cardsById = new Map();   // card id → card (from question events), for the records in the chat
+let openQs = [];               // [{ card, i, q, intro }] in the order he sees them
+let dockCur = { key: null };   // what he has tapped / typed on the question on screen
 
-function renderStep(wrap) {
-  const { questions: qs } = wrap.card;
-  const i = wrap.step, q = qs[i];
-  const body = wrap.querySelector(".q-body");
-  body.innerHTML = "";
-  clearPointer();
-  if (qs.length > 1) {
-    const dots = el("div", "q-dots");
-    qs.forEach((_, k) => dots.append(el("i", k < i ? "done" : k === i ? "on" : "")));
-    dots.append(el("span", null, `${i + 1} of ${qs.length}`));
-    body.append(dots);
+function cardEntries(card) {
+  const a = card.answers || {}, c = card.closed || {};
+  return card.questions.map((q, i) => ({ card: card.id, i, q, intro: i === 0 ? card.intro : "" }))
+    .filter((e) => !(String(e.i) in a) && !(String(e.i) in c));
+}
+function dockFromCards(cards) {
+  openQs = [];
+  for (const c of cards || []) { cardsById.set(c.id, c); openQs.push(...cardEntries(c)); }
+  renderDock();
+}
+function dockAdd(card) {  // a new card: its questions come right after the one on screen
+  const add = cardEntries(card);
+  openQs = openQs.length ? [openQs[0], ...add, ...openQs.slice(1)] : add;
+  renderDock(true);
+}
+function dockRemove(cardId, i) {  // i undefined = every question of that card
+  const before = openQs.length;
+  openQs = openQs.filter((e) => !(e.card === cardId && (i === undefined || e.i === i)));
+  if (openQs.length !== before) renderDock();
+}
+const dockHasInput = () => !!dockCur.key &&
+  (Array.isArray(dockCur.value) ? dockCur.value.length > 0 : dockCur.value != null || !!dockCur.other.trim());
+
+function renderDock(fresh) {
+  const dock = $("#dock");
+  clearTimeout(dock.nudge);
+  if (!openQs.length) {
+    dock.hidden = true; dock.replaceChildren(); dockCur = { key: null };
+    clearPointer(); renderPill(); renderDrafting(); return;
   }
+  const cur = openQs[0], q = cur.q, key = `${cur.card}.${cur.i}`;
+  if (dockCur.key !== key) dockCur = { key, value: q.multiple ? [] : null, other: "", raw: "", sending: false };
+  const isPick = q.type === "date" || q.type === "time";
+  const opts = isPick ? [] : [...(q.options || [])];
+  if (!isPick && q.other && opts.length) opts.push(OTHER);
+
+  const wrap = el("div", "q");
+  if (fresh && !REDUCED) wrap.classList.add("enter");
+  wrap.append(el("div", "q-count", openQs.length > 1 ? `Question 1 of ${openQs.length}` : "A question for you"));
+  if (cur.intro) wrap.append(el("p", "intro", cur.intro));
+  const body = el("div", "q-body"); wrap.append(body);
   body.append(el("b", "q-text", q.question));
   if (q.why) body.append(el("p", "why", q.why));
-  if (q.type === "date" || q.type === "time") return renderPicker(wrap, q, i, body);
-  if (q.multiple && (q.options || []).length) body.append(el("p", "q-multi", "You can choose more than one, then tap Next."));
-  const opts = [...(q.options || [])];
-  if (q.other && opts.length) opts.push(OTHER);
+  if (q.multiple && opts.length) body.append(el("p", "q-multi", "You can choose more than one, then tap Next."));
+
   const chips = el("div", "chips");
   const otherBox = el("div", "other");
   const ta = el("textarea"); ta.rows = 2; ta.placeholder = opts.length ? "Write your answer" : "Your answer";
-  ta.value = wrap.others[i];
-  ta.oninput = () => { wrap.others[i] = ta.value; nextBtn.disabled = !canGo(); };
+  ta.value = dockCur.other;
   otherBox.append(ta);
-  const isOtherOn = () => (q.multiple ? wrap.answers[i].includes(OTHER) : wrap.answers[i] === OTHER) || !opts.length;
-  const canGo = () => {
-    const a = wrap.answers[i];
-    if (isOtherOn()) return !!wrap.others[i].trim() || (q.multiple && a.filter((x) => x !== OTHER).length > 0);
-    return q.multiple ? a.length > 0 : a != null;
-  };
-  opts.forEach((o, k) => {
-    const c = el("button", q.multiple ? "chip multi" : "chip", o); c.type = "button";
-    if (!REDUCED) c.style.animationDelay = `${k * 60}ms`;
-    const on = q.multiple ? wrap.answers[i].includes(o) : wrap.answers[i] === o;
-    if (on) c.classList.add("on");
-    c.onclick = async () => {
-      if (wrap.classList.contains("done") || wrap.sending) return;
-      if (q.multiple) {
-        const a = wrap.answers[i]; const at = a.indexOf(o);
-        at >= 0 ? a.splice(at, 1) : a.push(o);
-        c.classList.toggle("on", at < 0);
-        otherBox.hidden = !isOtherOn(); nextBtn.disabled = !canGo();
-        if (o === OTHER && at < 0) ta.focus();
-        return;
-      }
-      wrap.answers[i] = o;
-      for (const x of chips.children) x.classList.toggle("on", x === c);
-      if (o === OTHER) { otherBox.hidden = false; nextBtn.disabled = !canGo(); ta.focus(); return; }
-      otherBox.hidden = true;
-      c.classList.add("tick");  // short ✓ so he sees the tap registered
-      await sleep(REDUCED ? 120 : 380);
-      next();
-    };
-    chips.append(c);
-  });
-  body.append(chips);
-  otherBox.hidden = !isOtherOn();
-  body.append(otherBox);
-  const nav = el("div", "q-nav");
-  const back = el("button", "link", "Back"); back.type = "button";
-  back.onclick = () => { wrap.step--; wrap.render(); };
-  const last = i === qs.length - 1;
-  const nextBtn = el("button", "btn primary small", last ? "Send" : "Next"); nextBtn.type = "button";
-  nextBtn.disabled = !canGo();
-  nextBtn.onclick = () => next();
-  if (i > 0) nav.append(back);
-  nav.append(el("span", "grow"), nextBtn);
-  // single-choice questions advance on tap; Next shows for multi-choice, typed answers and "Other"
-  const syncNext = () => { nextBtn.hidden = !(q.multiple || !opts.length || isOtherOn()); };
-  syncNext();
-  for (const c of chips.children) c.addEventListener("click", syncNext);
-  body.append(nav);
+  const nextBtn = el("button", "btn primary small", "Next"); nextBtn.type = "button";
+  const skip = el("button", "link skip", "Skip for now"); skip.type = "button";
 
-  function next() {
-    if (!canGo()) return;
-    if (wrap.step < qs.length - 1) { wrap.step++; wrap.render(); if (!REDUCED) wrap.querySelector(".q-body").classList.add("slide"); }
-    else sendCard(wrap);
+  const otherOn = () => !isPick && (!opts.length || (q.multiple ? dockCur.value.includes(OTHER) : dockCur.value === OTHER));
+  const answer = () => {  // what goes to the server, or null while nothing is chosen yet
+    if (isPick) return dockCur.value;
+    const v = dockCur.value, other = dockCur.other.trim();
+    const parts = Array.isArray(v) ? v.filter((x) => x !== OTHER) : v && v !== OTHER ? [v] : [];
+    if (otherOn() && other) parts.push(other);
+    if (!parts.length) return null;
+    return q.multiple ? parts : parts.join(", ");
+  };
+  // single choices go on tap; Next is for several choices, typed answers and dates / times
+  const sync = () => {
+    nextBtn.disabled = answer() == null;
+    nextBtn.hidden = !(q.multiple || otherOn() || isPick);
+    otherBox.hidden = !otherOn();
+  };
+  ta.oninput = () => { dockCur.other = ta.value; sync(); };
+
+  if (isPick) renderPick(body, q, chips, sync, submit);
+  else {
+    opts.forEach((o, k) => {
+      const c = el("button", q.multiple ? "chip multi" : "chip", o); c.type = "button";
+      if (fresh && !REDUCED) c.style.animationDelay = `${k * 60}ms`;
+      if (q.multiple ? dockCur.value.includes(o) : dockCur.value === o) c.classList.add("on");
+      c.onclick = async () => {
+        if (dockCur.sending) return;
+        if (q.multiple) {
+          const a = dockCur.value, at = a.indexOf(o);
+          at >= 0 ? a.splice(at, 1) : a.push(o);
+          c.classList.toggle("on", at < 0); sync();
+          if (o === OTHER && at < 0) ta.focus();
+          return;
+        }
+        dockCur.value = o;
+        for (const x of chips.children) x.classList.toggle("on", x === c);
+        sync();
+        if (o === OTHER) return ta.focus();
+        c.classList.add("tick");  // short ✓ so he sees the tap registered
+        await sleep(REDUCED ? 120 : 380);
+        submit(o);
+      };
+      chips.append(c);
+    });
+    if (opts.length) body.append(chips);
+    body.append(otherBox);
   }
+  skip.onclick = () => submit(SKIP);
+  nextBtn.onclick = () => { const a = answer(); if (a != null) submit(a); };
+  const nav = el("div", "q-nav");
+  nav.append(skip, el("span", "grow"), nextBtn);
+  body.append(nav);
+  sync();
+
+  dock.replaceChildren(wrap); dock.hidden = false;
+  clearPointer();
   if (q.point_at) pointAt(q.point_at, q.on || "new");
-  nudgeLater(wrap);
+  dock.nudge = setTimeout(() => { wrap.classList.remove("nudge"); void wrap.offsetWidth; wrap.classList.add("nudge"); }, 30000);
+  renderPill(); renderDrafting();
+
+  async function submit(value) {
+    if (dockCur.sending) return;
+    dockCur.sending = true; wrap.classList.add("sending");
+    try {
+      const r = await fetch(`/api/jobs/${job.id}/answer`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: cur.card, q: cur.i, answer: value }) });
+      if (!r.ok && r.status !== 409) throw new Error(r.status);  // 409: it was answered already
+      dockCur = { key: null };
+      dockRemove(cur.card, cur.i);
+    } catch {
+      dockCur.sending = false; wrap.classList.remove("sending");
+      toast("Could not send. Please try again.");
+    }
+  }
 }
 
 // A calendar / clock question: he picks, never types. The answer carries the weekday, so the
@@ -537,31 +583,25 @@ const fmtDay = (v) => { const [y, m, d] = v.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" }); };
 const fmtClock = (v) => { const [h, m] = v.split(":").map(Number);
   return `${(h % 12) || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
-function renderPicker(wrap, q, i, body) {
-  const qs = wrap.card.questions, last = i === qs.length - 1;
-  wrap.raw = wrap.raw || [];
+function renderPick(body, q, chips, sync, submit) {
   const isDate = q.type === "date";
   const show = el("p", "picked", "");
   const input = el("input", "picker-in"); input.type = isDate ? "date" : "time";
-  input.value = wrap.raw[i] || "";
-  const nextBtn = el("button", "btn primary small", last ? "Send" : "Next"); nextBtn.type = "button";
+  input.value = dockCur.raw || "";
   const update = () => {
-    const v = input.value;
-    wrap.raw[i] = v;
-    wrap.answers[i] = v ? (isDate ? fmtDay(v) : fmtClock(v)) : (wrap.answers[i] && !wrap.raw[i] ? wrap.answers[i] : null);
-    show.textContent = wrap.answers[i] || (isDate ? "Tap to choose a date" : "Tap to choose a time");
-    show.classList.toggle("empty", !wrap.answers[i]);
-    nextBtn.disabled = !wrap.answers[i];
-    for (const c of chips.children) c.classList.toggle("on", c.textContent === wrap.answers[i]);
+    const v = input.value; dockCur.raw = v;
+    if (v) dockCur.value = isDate ? fmtDay(v) : fmtClock(v);
+    show.textContent = dockCur.value || (isDate ? "Tap to choose a date" : "Tap to choose a time");
+    show.classList.toggle("empty", !dockCur.value);
+    for (const c of chips.children) c.classList.toggle("on", c.textContent === dockCur.value);
+    sync();
   };
-  const chips = el("div", "chips");
-  (q.options || []).forEach((o, k) => {
+  (q.options || []).forEach((o) => {
     const c = el("button", "chip", o); c.type = "button";
-    if (!REDUCED) c.style.animationDelay = `${k * 60}ms`;
     c.onclick = async () => {
-      if (wrap.classList.contains("done") || wrap.sending) return;
-      input.value = ""; wrap.raw[i] = ""; wrap.answers[i] = o; update();
-      c.classList.add("tick"); await sleep(REDUCED ? 120 : 380); next();
+      if (dockCur.sending) return;
+      input.value = ""; dockCur.raw = ""; dockCur.value = o; update();
+      c.classList.add("tick"); await sleep(REDUCED ? 120 : 380); submit(o);
     };
     chips.append(c);
   });
@@ -571,100 +611,85 @@ function renderPicker(wrap, q, i, body) {
   box.onclick = () => { try { input.showPicker(); } catch { input.focus(); } };
   if (chips.children.length) body.append(chips);
   body.append(box);
-  const nav = el("div", "q-nav");
-  const back = el("button", "link", "Back"); back.type = "button";
-  back.onclick = () => { wrap.step--; wrap.render(); };
-  if (i > 0) nav.append(back);
-  nav.append(el("span", "grow"), nextBtn);
-  body.append(nav);
-  nextBtn.onclick = () => next();
   update();
-  function next() {
-    if (!wrap.answers[i]) return;
-    if (wrap.step < qs.length - 1) { wrap.step++; wrap.render(); if (!REDUCED) wrap.querySelector(".q-body").classList.add("slide"); }
-    else sendCard(wrap);
-  }
-  if (q.point_at) pointAt(q.point_at, q.on || "new");
-  nudgeLater(wrap);
 }
 
-function nudgeLater(wrap) {
-  clearTimeout(wrap.nudge);
-  wrap.nudge = setTimeout(() => {
-    if (wrap.classList.contains("done") || !wrap.isConnected) return;
-    wrap.scrollIntoView({ behavior: REDUCED ? "auto" : "smooth", block: "center" });
-    wrap.classList.remove("nudge"); void wrap.offsetWidth; wrap.classList.add("nudge");
-  }, 30000);
-}
-
-// Answers go back for this card only. A card closes only when it is answered — typing, photos or
-// pen marks sent meanwhile leave it open, to be answered whenever he likes.
-async function sendCard(wrap) {
-  if (wrap.sending) return;
-  wrap.sending = true;
-  const answers = wrap.card.questions.map((_, i) => answerText(wrap, i));
-  try {
-    const r = await fetch(`/api/jobs/${job.id}/answer`, { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: wrap.card.id, answers }) });
-    if (r.ok || r.status === 409) cardDone(wrap, answers);  // 409: it was already answered
-    else throw new Error(r.status);
-  } catch { toast("Could not send. Please try again."); }
-  finally { wrap.sending = false; }
-}
-
-function cardDone(wrap, answers) {
-  if (!wrap || wrap.classList.contains("done")) return;
-  clearTimeout(wrap.nudge); clearPointer();
-  wrap.classList.add("done"); wrap.classList.remove("nudge");
-  const body = wrap.querySelector(".q-body"); body.innerHTML = "";
-  const qs = wrap.card.questions;
+// A finished card, as a short record in the chat: each question with what he answered.
+function cardRecord(cardId, answers) {
+  const card = cardsById.get(cardId);
+  if (!card) return null;
   const list = el("dl", "q-sum");
-  qs.forEach((q, i) => {
+  card.questions.forEach((q, i) => {
     let a = answers[i];
     if (Array.isArray(a)) a = a.join(", ");
-    if (a) list.append(el("dt", null, q.question), el("dd", null, a));
+    if (a == null || a === "") return;
+    if (a === SKIP) a = "Skipped";
+    else if (String(a).startsWith("(closed:")) a = "Not needed any more";
+    list.append(el("dt", null, q.question), el("dd", null, a));
   });
-  body.append(list);
-  renderPill();
+  if (!list.children.length) return null;
+  const wrap = el("div", "q done"), body = el("div", "q-body");
+  body.append(list); wrap.append(body);
+  return wrap;
 }
 
 // ---------------- composer ----------------
 $("#chat-text").addEventListener("input", (e) => { e.target.style.height = "auto"; e.target.style.height = e.target.scrollHeight + "px"; });
 // ---------------- voice typing (the browser's own speech recognition, English) ----------------
 // Chrome / Samsung Internet only, and only on https (or localhost); otherwise the mic buttons stay hidden.
-// One tap = one spoken stretch: the words appear in the box as he talks and it stops by itself when he
-// pauses (or on a second tap). Nothing is sent: he reads it and taps Send himself.
+// One tap starts listening; the words appear in the box as he talks, and it keeps listening through
+// pauses until he taps again (or sends, or stays quiet for 30 s). Nothing is sent by itself.
+// The box remembers which words were spoken (ta.spoken): they go along with the message so the agent
+// knows which words may be misheard. A spoken bit he corrects by hand no longer matches, so counts as typed.
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
-let mic = null;  // { rec, btn } while listening
+let mic = null;  // { rec, btn, ta, on } while listening
+const QUIET_MS = 30000;
 function setupMic(btn, ta, placeholder) {
+  ta.spoken = [];
   if (!Speech || !isSecureContext) return;
   btn.hidden = false;
   if (placeholder) ta.placeholder = placeholder;
-  btn.onclick = () => (mic && mic.btn === btn ? mic.rec.stop() : startMic(btn, ta));
+  btn.onclick = () => (mic && mic.btn === btn ? stopMic() : startMic(btn, ta));
 }
-function stopMic() { if (mic) { mic.rec.abort(); } }
+function stopMic() { if (mic) { mic.on = false; clearTimeout(mic.quiet); mic.rec.stop(); } }
+function spokenOf(ta, fd) { for (const p of ta.spoken || []) fd.append("spoken", p); ta.spoken = []; }
 function startMic(btn, ta) {
   stopMic();
-  const rec = new Speech();
-  rec.lang = "en-IN"; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
-  const before = ta.value && !/\s$/.test(ta.value) ? ta.value + " " : ta.value;
-  rec.onresult = (e) => {
-    const said = [...e.results].map((r) => r[0].transcript).join(" ").replace(/\s+/g, " ").trim();
-    ta.value = before + said;
-    ta.dispatchEvent(new Event("input"));  // grow the chat box
+  const m = { btn, ta, on: true };
+  mic = m;
+  const quietLater = () => { clearTimeout(m.quiet); m.quiet = setTimeout(stopMic, QUIET_MS); };
+  // Android ends a session by itself after a pause even when continuous: start a new one while he
+  // still has it on. Each session adds its words after what is in the box at that moment.
+  const session = () => {
+    const rec = new Speech();
+    rec.lang = "en-IN"; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
+    const before = ta.value && !/\s$/.test(ta.value) ? ta.value + " " : ta.value;
+    let said = "";
+    rec.onresult = (e) => {
+      said = [...e.results].map((r) => r[0].transcript).join(" ").replace(/\s+/g, " ").trim();
+      ta.value = before + said;
+      ta.dispatchEvent(new Event("input"));  // grow the chat box
+      quietLater();
+    };
+    rec.onerror = (e) => {
+      if (e.error === "no-speech" || e.error === "aborted") return;  // a pause: keep going (or stopped)
+      m.on = false;
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") toast("Please allow the microphone for this app, then tap the mic again.");
+      else if (e.error === "network") toast("Voice typing needs the internet. Please type instead.");
+      else toast("Voice typing didn't work. Please try again or type.");
+    };
+    rec.onend = () => {
+      if (said) ta.spoken.push(said);
+      if (m.on && mic === m) { try { return session(); } catch { } }
+      clearTimeout(m.quiet);
+      btn.classList.remove("listening"); btn.querySelector("span")?.replaceChildren("Speak");
+      if (mic === m) mic = null;
+    };
+    m.rec = rec;
+    rec.start();
   };
-  rec.onerror = (e) => {
-    if (e.error === "not-allowed" || e.error === "service-not-allowed") toast("Please allow the microphone for this app, then tap the mic again.");
-    else if (e.error === "no-speech") toast("I didn't hear anything. Tap the mic and speak.");
-    else if (e.error === "network") toast("Voice typing needs the internet. Please type instead.");
-    else if (e.error !== "aborted") toast("Voice typing didn't work. Please try again or type.");
-  };
-  rec.onend = () => {
-    btn.classList.remove("listening"); btn.querySelector("span")?.replaceChildren("Speak");
-    if (mic?.rec === rec) mic = null;
-  };
-  try { rec.start(); } catch { return toast("Voice typing didn't work. Please try again or type."); }
-  mic = { rec, btn };
+  try { session(); } catch { mic = null; return toast("Voice typing didn't work. Please try again or type."); }
+  quietLater();
   btn.classList.add("listening"); btn.querySelector("span")?.replaceChildren("Listening… tap to stop");
 }
 setupMic($("#chat-mic"), $("#chat-text"));
@@ -680,11 +705,12 @@ $("#composer").onsubmit = async (e) => {
   // Always sent, whatever else is going on (open cards stay open; the agent gets it right away
   // or as soon as it finishes what it is doing).
   const fd = new FormData(); fd.append("text", text);
-  const keep = { text, files: [...a.files], nc: [...a.nc] };
+  const keep = { text, files: [...a.files], nc: [...a.nc], spoken: [...ta.spoken] };
+  spokenOf(ta, fd);
   attachForm(fd, "chat");
   ta.value = ""; ta.style.height = "";
   if (!(await sendMessage(fd))) {  // put it back so nothing he wrote is lost
-    ta.value = keep.text; attach.chat = { files: keep.files, nc: keep.nc }; renderAttach("chat");
+    ta.value = keep.text; ta.spoken = keep.spoken; attach.chat = { files: keep.files, nc: keep.nc }; renderAttach("chat");
   }
 };
 async function sendMessage(fd) {
@@ -708,16 +734,18 @@ function setTab(t) {
 }
 for (const b of $$("[data-tab]")) b.onclick = () => setTab(b.dataset.tab);
 
-// layouts on a tablet / computer, like Overleaf: chat only · side by side · document only
+// layouts on a tablet / computer, like Overleaf: chat only · side by side · document only.
+// He never used the switch, so it is hidden and the app is always side by side; ?layouts shows it
+// again (for trying it out), and only then is the choice remembered.
 const WIDE = matchMedia("(min-width: 740px)");
-let layout = (() => { try { return localStorage.getItem("layout") || "split"; } catch { return "split"; } })();
+let layout = LAYOUTS ? (() => { try { return localStorage.getItem("layout") || "split"; } catch { return "split"; } })() : "split";
 function setLayout(l) {
   layout = l;
   const j = $("#job");
   j.classList.remove("layout-chat", "layout-split", "layout-doc");
   j.classList.add(`layout-${l}`);
   for (const b of $$("[data-layout]")) b.classList.toggle("on", b.dataset.layout === l);
-  try { localStorage.setItem("layout", l); } catch { }
+  if (LAYOUTS) try { localStorage.setItem("layout", l); } catch { }
   if (l !== "doc" && WIDE.matches) scrollChat();
   sharpenSoon();
   renderPill();
@@ -734,7 +762,7 @@ function docOnly() {
 function renderPill() {
   const pill = $("#waiting");
   if (!job || $("#job").hidden) { pill.hidden = true; return; }
-  const card = openCard();
+  const card = openQs.length > 0;
   pill.hidden = !docOnly() || !(card || busy);
   if (pill.hidden) return;
   pill.className = card ? "waiting ask" : "waiting work";
@@ -743,7 +771,7 @@ function renderPill() {
 }
 $("#waiting").onclick = () => {
   if (WIDE.matches) setLayout("split"); else setTab("chat");
-  const card = openCard();
+  const card = !$("#dock").hidden && $("#dock");
   if (card) setTimeout(() => card.scrollIntoView({ behavior: REDUCED ? "auto" : "smooth", block: "center" }), 60);
 };
 
@@ -769,7 +797,7 @@ for (const b of $$("#view-seg button")) b.onclick = () => { stopMarking(); setVi
 
 function renderDrafting() {
   const showing = view === "new" ? hasPreview : true;
-  $("#drafting").hidden = showing || !busy || !!openCard();
+  $("#drafting").hidden = showing || !busy || openQs.length > 0;
   $("#doc-empty").hidden = showing || busy;
 }
 function setUpdating(on) { $("#updating").hidden = !(on && hasPreview && view === "new"); }
@@ -1042,14 +1070,43 @@ function drawCircle(p, x0, y0, x1, y1) {
 }
 function clearPointer() { for (const s of $$(".pointer")) s.remove(); }
 
+// ---------------- attention: at most one thing glows at a time ----------------
+// yellow = tap here next · red = a problem, or something waiting on him · green (brief) = done.
+// Colour means only this, so he learns to follow it.
+let attnEl = null;
+function attention(node, kind = "next", ms = 15000) {
+  clearTimeout(attention.t);
+  attnEl?.classList.remove("attn-next", "attn-problem", "attn-done");
+  attnEl = node || null;
+  if (!node) return;
+  void node.offsetWidth;  // restart the animation
+  node.classList.add(`attn-${kind}`);
+  attention.t = setTimeout(() => { if (attnEl === node) attention(null); }, kind === "done" ? 1400 : ms);
+  if (kind !== "done") node.addEventListener("pointerdown", () => { if (attnEl === node) attention(null); }, { once: true });
+}
+// show_where: the agent makes a button glow to show him where to tap
+const WHERE = { pen: "#pen", photo: "#plus", mic: "#chat-mic", send: "#send", download: "#dl", share: "#share",
+  saved: "#sync", questions: "#dock", document: "#pages", original: "#view-seg", zoom: "#zoom" };
+function showWhere(target) {
+  let node = WHERE[target] && $(WHERE[target]);
+  if (!node) return;
+  if (!WIDE.matches) {  // phone: one side at a time; point at the other side's tab first
+    const side = node.closest("#doc") ? "doc" : node.closest("#chat") ? "chat" : null;
+    if (side && !node.offsetParent)
+      node = $(`[data-tab="${side}"]`);
+  }
+  if (!node.offsetParent) return;  // not on screen at all (e.g. no pen on a phone)
+  node.scrollIntoView({ block: "nearest", behavior: REDUCED ? "auto" : "smooth" });
+  attention(node, "next");
+}
+
 // ---------------- pen marking (tablet) ----------------
 let marking = null; // { key, strokes: Map(pageIdx → [[{x,y,p}]]), layers: [] }
 function penHintOnce() {
   if ($("#pen").hidden) return;
   let seen = false; try { seen = localStorage.getItem("penHint") === "1"; } catch { }
   if (seen) return;
-  $("#pen").classList.add("glow");
-  $("#pen").addEventListener("animationend", () => $("#pen").classList.remove("glow"), { once: true });
+  attention($("#pen"), "next", 6000);
   try { localStorage.setItem("penHint", "1"); } catch { }
 }
 $("#pen").onclick = () => startMarking();
@@ -1207,11 +1264,12 @@ async function sendMarks() {
   if (!any) return toast("Mark something on the page first.");
   const text = $("#chat-text").value.trim();
   fd.append("text", text); fd.append("marks_on", marking.key);
+  for (const p of $("#chat-text").spoken || []) fd.append("spoken", p);
   $("#pen-send").disabled = true;
   const ok = await sendMessage(fd);  // if it fails, the marks stay on the page to try again
   $("#pen-send").disabled = false;
   if (!ok) return;
-  $("#chat-text").value = "";
+  $("#chat-text").value = ""; $("#chat-text").spoken = [];
   stopMarking();
 }
 
@@ -1293,8 +1351,7 @@ function safeToReload() {
   const a = attach;
   if (a.content.files.length || a.content.nc.length || a.chat.files.length || a.chat.nc.length) return false;
   if ($$("textarea").some((t) => t.value.trim())) return false;
-  for (const card of $$(".q:not(.done)"))  // a half-answered card would lose its taps
-    if (card.step > 0 || card.answers.some((x) => (Array.isArray(x) ? x.length : x != null))) return false;
+  if (dockHasInput()) return false;  // he is half way through a question
   return true;
 }
 function maybeReload() { if (updateReady && safeToReload()) location.reload(); }

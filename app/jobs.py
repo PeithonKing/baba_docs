@@ -25,9 +25,11 @@ class Job:
     updated: float = field(default_factory=time.time)
     session_id: str | None = None
     pending_question: dict | None = None  # old single-card field (kept for old jobs)
-    # Question cards still waiting for his answers: [{"id", "questions", "intro"}]. A card stays
-    # here (and on his screen) until he answers it, even if he sends other things meanwhile.
+    # Question cards still waiting: [{"id", "questions", "intro", "answers": {i: answer}, "closed":
+    # {i: why}}]. His answers arrive one question at a time; a card leaves this list once every
+    # question is answered (or skipped) or closed by the agent. Its open questions are on his screen.
     open_cards: list = field(default_factory=list)
+    closed_cards: list = field(default_factory=list)  # stale cards closed by the one-time cleanup
     preview_version: int = 0
     # Files the agent saved to Nextcloud: [{"path", "fileid", "etag", "at", "version"}], newest last.
     # "version" = preview_version that was saved (None if it was not the document itself).

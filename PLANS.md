@@ -1,8 +1,82 @@
-# Planned changes (next batch)
+# Planned changes
 
-Collected here, then built and deployed in one go.
+Collected here, then built and deployed in one go. Batches 1–3 below are done and deployed.
 
-Status: 1–6 done and deployed (build f0f6d538eb).
+Guiding rules (decided Dec 2026): keep it simple; use what the SDK / standards already give (less
+code of our own = fewer unnoticed bugs). He gets overwhelmed by busy screens and then stops reading,
+so every change should put LESS in front of him. He is fine with English and with deciding; the
+trouble is where to tap. The app must teach itself, because nobody will be around to teach him
+after 5 Feb 2027.
+
+# Batch 4 (built, not deployed yet)
+Status: done = built and tried in the local preview (the real agent cannot run locally, so the agent
+side — prompt, close_questions, show_where, Haiku notes — is untested until it runs on pi5).
+
+## Reliability
+1. [done] Live updates: standard SSE resume (`id:` on each event, the browser sends `Last-Event-ID` when
+   it reconnects) via `sse-starlette` (already installed through `mcp`); the app reopens the stream
+   when it comes back to the screen (camera, sleep, network back). Middlewares → plain ASGI, so a
+   closed connection is noticed (BaseHTTPMiddleware breaks `is_disconnected`).
+2. (Parked, needs a live agent to test) messages sent while the agent works → SDK `client.query()`
+   mid-turn instead of our inbox. The inbox stays as is for now.
+
+## Questions
+3. [done] All open questions, from every card, shown together as ONE stack at the bottom of the chat (above
+   the message box). Answered cards stay in the chat as a record. Answers are stored per question on
+   the server, so a half-answered card survives a reload.
+4. [done] "Skip for now" under every question, added by the app (never by the agent). The agent is told it
+   exists, gets "(skipped for now)" back, and does not ask again straight away.
+5. [done] `close_questions(ids, why)`: the agent closes questions already answered some other way or no
+   longer needed; each new message to the agent lists the questions still open (with ids).
+6. [done] Shorter cards: 2–4 options; the `why` line only when it truly helps.
+
+## Behaviour (prompt)
+7. [done] Saving: once a document is saved, later saves always update the same file without asking; a copy /
+   another place only when he asks. When he types "save", save (usual place if he never chose one).
+8. [done] Repeated decisions (signature, date, folder…): once he has answered the same way consistently,
+   apply it and mention it ("with your signature, as usual") instead of asking.
+9. [done] Pen marks and photos: apply what he marked/wrote, report in one line naming important facts
+   (numbers, names, dates). Ask only when something is truly unreadable or a mark could mean two
+   very different things. No check card after later rounds.
+10. (Dropped) undo snapshots.
+
+## Learning and reflection
+11. [done, simpler] Skills list (where to tap / what to do: answer a card, Other, pen, photos, save, reopen, speak,
+    skip). Reflection reports "alone" / "needed help"; code counts. Counting starts 5 Feb 2027.
+    Hand-set skills in `data/memory/skills.json` (pen = learned). Each chat gets "He can already… /
+    Still learning…", with one short tip only for skills not yet learned.
+    Built: plain code counts uses from the chats (from 5 Feb 2027; learned = 6 uses on 3 days;
+    "force": true/false in skills.json overrides). Pen, typing, answering, photos marked learned now.
+    Not built: the reflection judging "alone / needed help" (counts only).
+12. [done] Reflection reads the whole job incl. errors and waiting times; free code checks flag possible bugs
+    (long gaps, repeats, "?" / "what now", agent "I can't", failed turns, empty jobs) into a separate
+    problems file for the developer; reflection calls use Haiku.
+13. [done] Weekly digest for the developer (possible bugs, wanted-but-missing features, learning, usage),
+    built mostly by code. Delivery: TBD (written to `data/memory/digest/` for now).
+
+## Screen and attention
+14. [done] Attention colours, one at a time: yellow glow = tap here next; red = problem / waiting on you;
+    brief green = done. `show_where(target)` tool lets the agent make a button glow.
+    Built: yellow for show_where and the first pen hint; red for the "question waiting" pill; green
+    flash on "Saved".
+15. [done] Layout switch hidden behind `?layouts`; tablet/computer always side by side (saved choice ignored).
+16. [parked] Document tabs only when a chat has 2+ documents (`show_document(file, label)`). No compare view.
+    Parked: the app has one "current document" per chat everywhere (save state, download, share,
+    pen marks, nc_save, builds). Tabs need per-document versions and save states: its own step.
+
+## Voice typing
+17. [done] Browser speech recognition in continuous mode: live words, keeps listening until he taps stop
+    (restarted if Android ends it early). Spoken parts are marked for the agent; a spoken part he
+    edited counts as typed.
+
+## Parked / open
+- Eraser button: hidden behind `?eraser` until tested.
+- Local Whisper/VAD: parked; revisit if browser voice is not good enough.
+- Open: how the digest reaches the developer; Nextcloud share-link tool.
+- One-time cleanup on first start: question cards left open on documents untouched for 3+ days are
+  closed (kept in job.closed_cards), so the new combined stack does not start with old questions.
+
+# Batch 1 (done)
 
 ## 1. Faster loading (cache fingerprinted files)
 - Files requested with `?v=<hash>` (app.js, style.css, icons, logos) → `Cache-Control: public,

@@ -40,5 +40,5 @@ Layouts you can use (copies of the app's templates, with their own GUIDE.md):
 Build PDFs with `compile_pdf` (main.typ).
 
 ## 4. Saving
-If the original came from his Nextcloud, ask: replace the original file (Nextcloud keeps the old
-version), or save as a new copy (where, what name)? If it came from his device, ask where to save it.
+If the original came from his Nextcloud, save into that same file without asking (Nextcloud keeps
+the old version). Save a new copy only if he asks for one. If it came from his device, ask where to save it.

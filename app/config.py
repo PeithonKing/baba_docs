@@ -38,6 +38,7 @@ JOBS = DATA / "jobs"
 DEVICES = DATA / "devices.json"
 
 MODEL = os.environ.get("GCMV_MODEL", "claude-sonnet-5-5")
+MEMORY_MODEL = os.environ.get("GCMV_MEMORY_MODEL", "claude-haiku-5-5")  # the background notes (memory.py): cheap
 CLAUDE_CLI = os.environ.get("GCMV_CLAUDE_CLI") or None  # None → SDK's bundled CLI
 
 # Device guard: "auto" (only for requests arriving via Cloudflare / https / public host),
