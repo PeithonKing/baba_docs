@@ -8,6 +8,22 @@ so every change should put LESS in front of him. He is fine with English and wit
 trouble is where to tap. The app must teach itself, because nobody will be around to teach him
 after 5 Feb 2027.
 
+# Batch 5 (built and committed; not pushed or deployed)
+Status: built, app text and tracking tried in the local preview; the agent side (prompt) is untested.
+
+1. [done] Saving: an already saved document is saved into the same file; never "replace / keep both".
+   (12 Dec: the question confused him.) Saving with a fact question open: save, say what is unconfirmed.
+2. [done] Signature and stamp are one question; no new cards on top of open ones unless needed.
+3. [done] Draft checks by text, page pictures only when layout / first draft / Bengali, at 70 dpi.
+4. [done] Bugs: `open_questions` was never registered; "**APP**" lines from the note-taker went into the
+   notes about him instead of the problems log.
+5. [done] Bigger text: base 18px → 20px (as a percentage), small sizes up.
+6. [done] Usage tracking (`web/track.js` → `app/track.py` → `data/track/`, on the server only): taps,
+   screens, Back, pen, share, download, zoom, mic, errors. No typed words, document text or file names.
+   His devices only (`GCMV_TRACK_DEVICES`), 90 days. Read with `manage.py track --days 7`; counts in the
+   weekly digest. No screen replay (only Claude reads it, and video-like data costs too much).
+   Share cannot tell where the file was sent. Share logging is untested on a real tablet.
+
 # Batch 4 (built, not deployed yet)
 Status: done = built and tried in the local preview (the real agent cannot run locally, so the agent
 side — prompt, close_questions, show_where, Haiku notes — is untested until it runs on pi5).

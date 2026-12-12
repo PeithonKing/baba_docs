@@ -46,6 +46,9 @@ COMPACT_AT = int(os.environ.get("GCMV_COMPACT_AT", "100000"))
 AUTO_COMPACT_WINDOW = os.environ.get("GCMV_AUTO_COMPACT_WINDOW", "200000")
 CLAUDE_CLI = os.environ.get("GCMV_CLAUDE_CLI") or None  # None → SDK's bundled CLI
 
+# Whose taps are kept (app/track.py): his devices only, so testing by his family is not counted.
+TRACK_DEVICES = {d.strip() for d in os.environ.get("GCMV_TRACK_DEVICES", "baba-tab,father-phone").split(",") if d.strip()}
+
 # Device guard: "auto" (only for requests arriving via Cloudflare / https / public host),
 # "always", or "off".
 GUARD_MODE = os.environ.get("GCMV_GUARD", "auto").lower()

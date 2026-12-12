@@ -4,6 +4,7 @@
     python manage.py add-device baba-phone [--base https://docs.example.com] [--hours 48] [--qr]
     python manage.py remove-device baba-phone
     python manage.py remove-all [--yes]
+    python manage.py track [--days 7]
     python manage.py memory-show [--all]
     python manage.py memory-reflect [--now]
     python manage.py memory-reset [--yes]
@@ -31,6 +32,8 @@ ra = sub.add_parser("remove-all")
 ra.add_argument("--yes", action="store_true", help="don't ask for confirmation")
 ms = sub.add_parser("memory-show")
 ms.add_argument("--all", action="store_true", help="also show notes already folded into the summary")
+tr = sub.add_parser("track", help="how he used the app, as a short timeline")
+tr.add_argument("--days", type=float, default=7)
 mr = sub.add_parser("memory-reflect")
 mr.add_argument("--now", action="store_true", help="don't wait for a day of quiet on each document")
 mx = sub.add_parser("memory-reset")
@@ -66,6 +69,10 @@ elif args.cmd == "remove-all":
     for n in names:
         guard.remove_device(n)
     print(f"removed: {', '.join(names)}")
+elif args.cmd == "track":
+    from app import track
+
+    print(track.timeline(args.days))
 elif args.cmd == "memory-show":
     from app import memory
 

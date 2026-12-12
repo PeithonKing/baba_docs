@@ -18,7 +18,7 @@ from starlette.datastructures import MutableHeaders
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 
-from . import config, guard, jobs, memory, nextcloud, render, sources
+from . import config, guard, jobs, memory, nextcloud, render, sources, track
 from .agent import Sessions
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -427,6 +427,21 @@ async def api_open(device: str = Form(""), nc_path: str = Form(""), file: Upload
         "then ask him what he wants."
     )
     return {"id": job.id, "reopened": False}
+
+
+@app.post("/api/track", status_code=204)
+async def api_track(request: Request):
+    """What he tapped (web/track.js). Kept only for his devices; anything odd is silently ignored."""
+    device = guard.device_for(request) or "local"
+    body = await request.body()
+    if device in config.TRACK_DEVICES and len(body) <= 64_000:
+        try:
+            items = json.loads(body)
+            if isinstance(items, list):
+                track.record(device, items)
+        except ValueError:
+            pass
+    return Response(status_code=204)
 
 
 @app.get("/api/jobs/{job_id}")

@@ -18,12 +18,13 @@ skill to override) · problems.jsonl · digest/<date>.md. Edit summary.md by han
 import asyncio
 import json
 import logging
+import re
 import time
 from datetime import datetime, timedelta, timezone
 
 from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, TextBlock, query
 
-from . import config, jobs
+from . import config, jobs, track
 
 log = logging.getLogger("gcmv.memory")
 SUMMARY = config.MEMORY / "summary.md"
@@ -249,6 +250,14 @@ async def _ask(prompt: str) -> str:
     return "\n".join(out).strip()
 
 
+def split_reply(reply: str) -> tuple[str, str]:
+    """The note-taker's answer → (note about him, lines about the app). The small model does not always
+    write the headings exactly: "APP:", "**APP**" and "**Part 2: App**" all occur."""
+    note, *app = re.split(r"(?m)^[ \t#*]*(?:APP\b(?! ERROR)|Part 2:[ \t]*App\b)[*: \t]*", reply, maxsplit=1)
+    note = re.sub(r"(?m)^[ \t#*]*(?:Part 1:[ \t]*)?(?:NOTE|Notes)\b[*: \t]*", "", note)
+    return note.strip(), "".join(app).strip()
+
+
 async def reflect(job: jobs.Job) -> str | None:
     """Write one note about this document's chat, and record problems. Returns the note (or None)."""
     events = job.events(job.reflected_seq)
@@ -267,9 +276,8 @@ async def reflect(job: jobs.Job) -> str | None:
     )
     job.reflected_seq = events[-1]["seq"] if events else job.reflected_seq
     job.save(touch=False)
-    note, _, app = reply.partition("APP:")
-    note = note.replace("NOTE:", "").strip()
-    app_lines = [l.strip(" -•") for l in app.strip().splitlines() if l.strip(" -•") and l.strip().lower() != "none"]
+    note, app = split_reply(reply)
+    app_lines = [x for x in (line.strip(" -•*") for line in app.splitlines()) if x and x.lower() != "none"]
     _add_problems([{"at": time.time(), "job": job.id, "title": job.title, "kind": "noticed", "detail": l[:300]}
                    for l in app_lines[:3]])
     if not note or note.lower().startswith("nothing new"):
@@ -330,6 +338,8 @@ def digest(now: float | None = None, force: bool = False) -> str | None:
     new_notes = [n for n in _notes() if n["at"] >= since]
     if new_notes:
         out += ["", "## New notes about him"] + [f"- {n['text']}" for n in new_notes]
+    if used := track.counts(since):
+        out += ["", "## How he used the app (details: manage.py track)", *used]
     path = DIGEST / f"{_day(now)}.md"
     path.write_text("\n".join(out) + "\n")
     return str(path)

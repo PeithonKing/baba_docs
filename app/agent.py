@@ -471,7 +471,7 @@ class AgentSession:
             await nextcloud.delete(args["path"])
             return _text("deleted (it is in his Nextcloud trash for a while)")
 
-        return [ask_user, close_questions, show_where, compile_pdf, render_docx, show_document, convert, set_title, use_template,
+        return [ask_user, open_questions, close_questions, show_where, compile_pdf, render_docx, show_document, convert, set_title, use_template,
                 nc_list, nc_search, nc_download, nc_save, nc_move, nc_delete]
 
     def _preview(self, fmt: str | None = None):
