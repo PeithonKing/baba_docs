@@ -30,6 +30,7 @@
   <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5z"/><path d="M12 15V10M9.5 12.5L12 10l2.5 2.5"/></symbol>
   <symbol id="i-cloud-ok" viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5z"/><path d="M9.5 13l2 2 3.5-3.5"/></symbol>
   <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5z"/><path d="M12 10.5v3M12 15.8v.2"/></symbol>
+  <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2"/><rect x="7" y="14" width="10" height="6"/></symbol>
   <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="M8.2 10.8l7.6-4.1M8.2 13.2l7.6 4.1"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1"/><path d="M3 7v10a2 2 0 0 0 2 2h11.5a2 2 0 0 0 1.9-1.4L21 11H8.5a2 2 0 0 0-1.9 1.4L4.5 19"/></symbol>
@@ -67,6 +68,7 @@
         <a id="dl-docx" role="menuitem"><svg><use href="#i-edit"/></svg>Word</a>
       </div>
     </div>
+    <button id="print" class="link" aria-label="Print"><svg><use href="#i-print"/></svg><span>Print</span></button>
     <div class="menu-wrap">
       <button id="share" class="btn primary small" data-menu="share-menu" aria-haspopup="true" aria-expanded="false"><svg><use href="#i-share"/></svg><span>Share</span></button>
       <div id="share-menu" class="menu" role="menu" hidden>
@@ -84,7 +86,7 @@
   <h2>Make a new document</h2>
   <div id="templates" class="tiles"></div>
   <h2 id="recent-h" hidden>Recent</h2>
-  <ul id="recent" class="rows"></ul>
+  <ul id="recent" class="docs"></ul>
 </main>
 
 <!-- Choose format -->
@@ -230,6 +232,7 @@
 <input type="file" id="in-files" multiple hidden>
 <input type="file" id="in-open" accept=".pdf,.doc,.docx,.odt,.rtf,image/*,application/pdf" hidden>
 
+<div id="printout"></div>
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="/static/track.js"></script>
 <script src="/static/app.js"></script>

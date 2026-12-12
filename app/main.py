@@ -5,6 +5,8 @@ import hashlib
 import json
 import logging
 import mimetypes
+import os
+import re
 import time
 from io import BytesIO
 from pathlib import Path
@@ -536,6 +538,26 @@ async def api_stream(job_id: str, request: Request, after: int = 0):
                                headers={"X-Accel-Buffering": "no"})
 
 
+@app.get("/api/jobs/{job_id}/thumb")
+async def api_thumb(job_id: str):
+    """A small picture of page 1, for the home screen. Made on first request, again when the
+    document changes. Kept beside the job (not in work/, which the agent sees)."""
+    j = _job_or_404(job_id)
+    name = j.outputs().get("preview")
+    if not name:
+        raise HTTPException(404)
+    src, thumb = j.out / name, j.dir / "thumb.jpg"
+    if not thumb.exists() or thumb.stat().st_mtime < src.stat().st_mtime:
+        tmp = j.dir / f"thumb-{os.urandom(4).hex()}"
+        proc = await asyncio.create_subprocess_exec(
+            "pdftoppm", "-f", "1", "-l", "1", "-singlefile", "-jpeg", "-scale-to", "560", str(src), str(tmp))
+        if await proc.wait() != 0:
+            raise HTTPException(404)
+        tmp.with_name(tmp.name + ".jpg").replace(thumb)
+    # the page asks with ?v=<preview version>, so a changed document is a new address
+    return FileResponse(thumb, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
 @app.get("/api/jobs/{job_id}/file/{name}")
 async def api_file(job_id: str, name: str, download: int = 0, share: int = 0):
     j = _job_or_404(job_id)
@@ -545,7 +567,7 @@ async def api_file(job_id: str, name: str, download: int = 0, share: int = 0):
     if not f.exists():
         raise HTTPException(404)
     ext = name.split(".")[1]
-    nice = "".join(c for c in j.title if c.isalnum() or c in " -_–").strip() or "document"
+    nice = re.sub(r'[\\/:*?"<>|]+', " ", j.title or "").strip() or "document"
     # files leaving the app carry the document's id, so they can be reopened for editing later
     data = sources.stamped(j, f) if (download or share) and name.startswith("document.") else f.read_bytes()
     disp = f"attachment; filename*=UTF-8''{quote(nice + '.' + ext)}" if download else "inline"

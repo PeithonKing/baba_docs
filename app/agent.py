@@ -221,7 +221,7 @@ class AgentSession:
               "to tap (e.g. when you tell him he can mark the page with his pen, or where the saved file opens). "
               "Use when it helps him learn, not every time.",
               {"type": "object", "properties": {"target": {"type": "string", "enum": [
-                  "pen", "photo", "mic", "send", "download", "share", "saved", "questions", "document",
+                  "pen", "photo", "mic", "send", "download", "share", "print", "saved", "questions", "document",
                   "original", "zoom"], "description": "pen = mark the page; photo = the + button for photos/files; "
                   "mic = voice typing; saved = the 'Saved' button that opens the file in his Nextcloud; "
                   "questions = the open questions; document = the document pages; original = switch to "

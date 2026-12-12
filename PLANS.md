@@ -8,7 +8,11 @@ so every change should put LESS in front of him. He is fine with English and wit
 trouble is where to tap. The app must teach itself, because nobody will be around to teach him
 after 5 Feb 2027.
 
-# Batch 5 (built and committed; not pushed or deployed)
+# Batch 5 (items 1-6 deployed 12 Dec with item 7; items 8-10 not committed yet)
+9. [done] Word help stays on screen with numbered steps; downloaded names keep Bengali vowel signs.
+10. [done] Home: recent documents as page-picture tiles (`/api/jobs/{id}/thumb`), not a list.
+
+Target: his Samsung Galaxy Tab (S9 / S10), installed Chrome PWA. Optimise for exactly that.
 Status: built, app text and tracking tried in the local preview; the agent side (prompt) is untested.
 
 1. [done] Saving: an already saved document is saved into the same file; never "replace / keep both".
@@ -25,6 +29,10 @@ Status: built, app text and tracking tried in the local preview; the agent side 
    Share cannot tell where the file was sent. Share logging is untested on a real tablet.
 7. [done, not committed yet] Bold / italic / underline in chat and question cards (`**`, `*`, `__`), to draw
    his eye only; built as elements, never as HTML.
+8. [done, not committed yet] Print button between Download and Share (page pictures at 200 dpi, then the
+   system print box). Sharing a Word file: Chrome does not allow .docx in a web page's share sheet
+   (checked in Chromium's list), so the app offers the PDF instead, or downloads the Word file and says
+   how to attach it. Printing on the real tablet is untested.
 
 # Batch 4 (built, not deployed yet)
 Status: done = built and tried in the local preview (the real agent cannot run locally, so the agent

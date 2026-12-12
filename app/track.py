@@ -173,8 +173,8 @@ def counts(since: float) -> list[str]:
         e, w = r.get("e"), r.get("w", "")
         if e == "tap" and w.startswith(("dl-", "share-")) and w.endswith(("pdf", "docx")):
             n[("download " if w.startswith("dl-") else "share chosen ") + w.split("-")[1]] += 1
-        elif e == "tap" and w in ("pen-send", "pen-cancel", "sync"):
-            n[{"pen-send": "pen marks sent", "pen-cancel": "pen cancel tapped", "sync": "save/open button"}[w]] += 1
+        elif e == "tap" and w in ("print", "pen-send", "pen-cancel", "sync"):
+            n[{"print": "print", "pen-send": "pen marks sent", "pen-cancel": "pen cancel tapped", "sync": "save/open button"}[w]] += 1
         elif e in ("pen opened", "mic on", "dead tap", "pinch zoom", "document zoom", "error", "shared", "share cancelled"):
             n[e] += 1
         if r.get("via") == "back button":

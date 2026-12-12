@@ -113,17 +113,24 @@ async function showHome() {
   const list = await api("/api/jobs");
   $("#recent-h").hidden = !list.length;
   const ul = $("#recent"); ul.innerHTML = "";
-  for (const j of list) {
-    const tname = (templates.find((t) => t.id === j.template) || {}).name || j.template;
-    const st = j.save_state;
-    ul.append(row({
-      title: j.title,
-      sub: `${tname} · ${j.format === "docx" ? "Word" : "PDF"} · ${fmtDate(j.updated)}`,
-      right: el("span", st === "saved" ? "state saved" : st === "changed" ? "state warn" : "state",
-        st === "saved" ? "Saved" : st === "changed" ? "Not saved" : "Draft"),
-      onClick: () => (location.hash = `#/job/${j.id}`),
-    }));
+  for (const j of list) ul.append(docCard(j));
+}
+// A recent document as a small sheet of paper: he knows a page by its look better than by its name.
+function docCard(j) {
+  const li = el("li"), b = el("button", "doc-card"), paper = el("span", "paper");
+  if (j.outputs.preview) {
+    const img = el("img"); img.alt = ""; img.loading = "lazy";
+    img.src = `/api/jobs/${j.id}/thumb?v=${j.preview_version}`;
+    img.onerror = () => img.remove();
+    paper.append(img);
   }
+  const st = j.save_state, note = el("span", "when", fmtDate(j.updated) + (j.format === "docx" ? " · Word" : ""));
+  note.append(el("span", st === "saved" ? "state saved" : st === "changed" ? "state warn" : "state",
+    st === "saved" ? "Saved" : st === "changed" ? "Not saved" : "Draft"));
+  const cap = el("span", "cap"); cap.append(el("b", null, j.title), note);
+  b.append(paper, cap);
+  b.onclick = () => (location.hash = `#/job/${j.id}`);
+  li.append(b); return li;
 }
 
 // ---------------- format ----------------
@@ -1117,7 +1124,7 @@ function attention(node, kind = "next", ms = 15000) {
   if (kind !== "done") node.addEventListener("pointerdown", () => { if (attnEl === node) attention(null); }, { once: true });
 }
 // show_where: the agent makes a button glow to show him where to tap
-const WHERE = { pen: "#pen", photo: "#plus", mic: "#chat-mic", send: "#send", download: "#dl", share: "#share",
+const WHERE = { pen: "#pen", photo: "#plus", mic: "#chat-mic", send: "#send", download: "#dl", share: "#share", print: "#print",
   saved: "#sync", questions: "#dock", document: "#pages", original: "#view-seg", zoom: "#zoom" };
 function showWhere(target) {
   let node = WHERE[target] && $(WHERE[target]);
@@ -1165,15 +1172,16 @@ function setPenTool(tool) {
   $("#desk").classList.toggle("erasing", tool === "eraser");
 }
 // A small yes / no box (bigger and clearer than the browser's own confirm()).
-function confirmBox(text, yes, no) {
+function confirmBox(text, yes, no, look = "danger") {  // → true / false; null if tapped outside
   const box = $("#confirm");
-  $("#confirm-text").textContent = text; $("#confirm-yes").textContent = yes; $("#confirm-no").textContent = no;
+  $("#confirm-text").textContent = text; $("#confirm-yes").textContent = yes; $("#confirm-no").textContent = no; $("#confirm-no").hidden = !no;
+  $("#confirm-yes").className = `btn ${look}`;
   box.hidden = false;
   return new Promise((done) => {
     const close = (v) => { box.hidden = true; box.onclick = null; done(v); };
     $("#confirm-yes").onclick = () => close(true);
     $("#confirm-no").onclick = () => close(false);
-    box.onclick = (e) => { if (e.target === box) close(false); };
+    box.onclick = (e) => { if (e.target === box) close(null); };
   });
 }
 $("#pen-send").onclick = () => sendMarks();
@@ -1325,12 +1333,62 @@ for (const b of $$("[data-menu]")) {
 document.addEventListener("click", closeMenus);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeMenus(); if (!$("#picker").hidden) closePicker(); } });
 
+// ---------------- print ----------------
+// Android cannot print a PDF shown inside a page, so the pages are drawn as pictures (about 200 dpi)
+// and only those are printed. For a Word document this prints its PDF preview.
+async function printDocument() {
+  const file = job?.outputs && (job.outputs.pdf || job.outputs.preview);
+  if (!file) return;
+  const button = $("#print"), out = $("#printout");
+  button.disabled = true; toast("Getting the pages ready to print…", 8000);
+  try {
+    const pdf = await pdfjsLib.getDocument(`/api/jobs/${job.id}/file/${file}?v=${Date.now()}`).promise;
+    const pages = [];
+    let size;
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      size ||= page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: 200 / 72 });
+      const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
+      await page.render({ canvasContext: c.getContext("2d"), viewport: vp, intent: "print" }).promise;
+      const img = new Image(); img.src = c.toDataURL("image/jpeg", 0.92);
+      await img.decode();
+      pages.push(img);
+    }
+    const paper = el("style", null, `@page { size: ${size.width}pt ${size.height}pt; margin: 0; }`);
+    out.replaceChildren(paper, ...pages);  // left in place: the tablet reads it after print() returns
+    $("#toast").hidden = true;
+    window.print();
+  } catch (e) {
+    console.error(e);
+    toast("Could not get it ready to print. Please try again.");
+  } finally {
+    button.disabled = false;
+  }
+}
+$("#print").onclick = printDocument;
+
 // ---------------- share (real file, via the phone's share sheet → WhatsApp etc.) ----------------
+// Chrome only lets a web page hand some kinds of file to the share sheet (PDF yes, Word no).
+function shareable(type, name) {
+  return !!navigator.canShare?.({ files: [new File([""], name, { type })] });
+}
 async function shareFile(name) {
   const ext = name.split(".").pop();
   const url = `/api/jobs/${job.id}/file/${name}`;
   const fname = `${(job.title || "document").replace(/[\\/:*?"<>|]+/g, " ").trim()}.${ext === "docx" ? "docx" : "pdf"}`;
   const type = ext === "docx" ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/pdf";
+  if (ext === "docx" && !shareable(type, fname) && shareable("application/pdf", "a.pdf")) {
+    const pdf = $("#share-pdf").dataset.file;
+    const answer = await confirmBox("WhatsApp cannot take a Word file from here.\nA PDF goes straight away.",
+      "Send PDF", "I need Word", "primary");
+    if (answer === null) return;
+    if (answer && pdf) return shareFile(pdf);
+    location.href = `${url}?download=1`;
+    // stays on screen until he taps OK: he needs it while finding his way in WhatsApp
+    return confirmBox(`The Word file is now in your Downloads.\n\nTo send it:\n1. Open WhatsApp and the chat\n2. Tap the paperclip 📎\n3. Tap Document\n4. Pick “${fname}”`,
+      "OK", "", "primary");
+  }
   try {
     const blob = await (await fetch(`${url}?share=1`)).blob();
     const file = new File([blob], fname, { type });
