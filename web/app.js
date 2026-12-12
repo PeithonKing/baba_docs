@@ -2,6 +2,20 @@
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+// The agent's words may carry **bold**, *italic* and __underline__ to draw his eye. Only these three,
+// built as elements (never as HTML).
+const MARKS = /\*\*(?!\s)(.+?)(?<!\s)\*\*|(?<!\w)__(?!\s)(.+?)(?<!\s)__(?!\w)|(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])/g;
+function rich(tag, cls, text) {
+  const e = el(tag, cls), s = String(text ?? "");
+  let done = 0;
+  for (const m of s.matchAll(MARKS)) {
+    const [whole, b, u, i] = m;
+    e.append(s.slice(done, m.index), rich(b ? "b" : u ? "u" : "i", null, b || u || i));
+    done = m.index + whole.length;
+  }
+  e.append(s.slice(done));
+  return e;
+}
 const icon = (name, cls) => {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   if (cls) s.setAttribute("class", cls);
@@ -397,7 +411,7 @@ function handleEvent(ev, replay) {
       if (!ev.text && !(ev.photos || []).length && !(ev.files || []).length) break;
       add(userBubble(ev)); break;
     }
-    case "assistant": add(el("div", "msg bot", ev.text)); break;
+    case "assistant": add(rich("div", "msg bot", ev.text)); break;
     case "activity":
       if (!replay) { setStatus(ev.text); if (/PDF|Word|document/.test(ev.text)) setUpdating(true); }
       break;
@@ -494,10 +508,10 @@ function renderDock(fresh) {
   const wrap = el("div", "q");
   if (fresh && !REDUCED) wrap.classList.add("enter");
   wrap.append(el("div", "q-count", openQs.length > 1 ? `Question 1 of ${openQs.length}` : "A question for you"));
-  if (cur.intro) wrap.append(el("p", "intro", cur.intro));
+  if (cur.intro) wrap.append(rich("p", "intro", cur.intro));
   const body = el("div", "q-body"); wrap.append(body);
-  body.append(el("b", "q-text", q.question));
-  if (q.why) body.append(el("p", "why", q.why));
+  body.append(rich("b", "q-text", q.question));
+  if (q.why) body.append(rich("p", "why", q.why));
   if (q.multiple && opts.length) body.append(el("p", "q-multi", "You can choose more than one, then tap Next."));
 
   const chips = el("div", "chips");
@@ -639,7 +653,7 @@ function logQuestion(cardId, i, answer) {
     box.insertBefore(log, status);
   }
   const row = el("div", kind);
-  row.append(el("dt", null, q.question));
+  row.append(rich("dt", null, q.question));
   if (kind !== "closed") row.append(el("dd", null, kind === "skipped" ? "Skipped" : answer));
   log.lastChild.append(row);
 

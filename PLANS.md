@@ -23,6 +23,8 @@ Status: built, app text and tracking tried in the local preview; the agent side 
    His devices only (`GCMV_TRACK_DEVICES`), 90 days. Read with `manage.py track --days 7`; counts in the
    weekly digest. No screen replay (only Claude reads it, and video-like data costs too much).
    Share cannot tell where the file was sent. Share logging is untested on a real tablet.
+7. [done, not committed yet] Bold / italic / underline in chat and question cards (`**`, `*`, `__`), to draw
+   his eye only; built as elements, never as HTML.
 
 # Batch 4 (built, not deployed yet)
 Status: done = built and tried in the local preview (the real agent cannot run locally, so the agent
